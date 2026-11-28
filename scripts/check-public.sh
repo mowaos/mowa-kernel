@@ -11,6 +11,9 @@ fail=0
 err() { echo "FAIL: $*" >&2; fail=1; }
 
 files=$(git ls-files)
+# Tracked files plus new files not yet added (ignored files excluded). The secret and
+# private-term scans read these too, so a check before `git add` cannot pass falsely.
+with_new=$( (git ls-files; git ls-files --others --exclude-standard) | sort -u)
 
 # The checks below scan tracked files only. New, untracked files in a crate or package
 # would be skipped, so the gate fails until they are added (or removed). Ignored build
@@ -40,14 +43,15 @@ echo "$files" | grep -E '(^|/)(target|pkg|pkg-web|dist|node_modules)/' && err "b
 echo "$files" | grep -E '\.(wasm|tgz|tar\.gz|pem|key|p12)$|(^|/)\.env' && err "binary, archive, key or .env file is tracked"
 
 # 3. Contents: absolute local paths, secrets, contradictory licence wording.
-scan() { echo "$files" | grep -vE '^(Cargo\.lock|(.*/)?LICENSE|scripts/check-public\.sh)$' | xargs -d '\n' grep -nIE "$1" -- 2>/dev/null || true; }
+scan_in() { echo "$1" | grep -vE '^(Cargo\.lock|(.*/)?LICENSE|scripts/check-public\.sh)$' | xargs -d '\n' grep -nIE "$2" -- 2>/dev/null || true; }
+scan() { scan_in "$files" "$1"; }
 hits=$(scan '(/home/[a-z]|/media/[a-z]|/Users/[A-Za-z]|[A-Z]:\\\\Users)'); [ -n "$hits" ] && { echo "$hits"; err "absolute local path found"; }
-hits=$(scan '(-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-)'); [ -n "$hits" ] && { echo "$hits"; err "possible secret found"; }
+hits=$(scan_in "$with_new" '(-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-)'); [ -n "$hits" ] && { echo "$hits"; err "possible secret found"; }
 hits=$(scan '[Aa]ll rights reserved'); [ -n "$hits" ] && { echo "$hits"; err "'All rights reserved' contradicts Apache-2.0"; }
 if [ -n "${MOWA_PRIVATE_TERMS:-}" ]; then
   while IFS= read -r term; do
     [ -z "$term" ] && continue
-    hits=$(echo "$files" | xargs -d '\n' grep -nIiF -- "$term" 2>/dev/null || true)
+    hits=$(echo "$with_new" | xargs -d '\n' grep -nIiF -- "$term" 2>/dev/null || true)
     [ -n "$hits" ] && { echo "$hits"; err "private term found"; }
   done < "$MOWA_PRIVATE_TERMS"
 fi
