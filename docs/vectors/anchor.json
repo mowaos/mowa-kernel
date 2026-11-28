@@ -1,0 +1,528 @@
+{
+  "description": "Anchoring test vectors (docs/anchoring.md). DRAFT for review. Leaves are canonical JSON (hashing-spec.md) hashed per RFC 9162 section 2.1; checkpoints are canonical JSON signed with Ed25519. The key below is TEST ONLY: its seed is published here, so anyone can sign with it.",
+  "rfc6962CrossCheck": {
+    "description": "RFC 6962 reference test data: tree roots for the first n leaves (raw bytes, hex). An implementation of section 2 of docs/anchoring.md must reproduce them before it is trusted with MO·WA leaves.",
+    "leaves": [
+      "",
+      "00",
+      "10",
+      "2021",
+      "3031",
+      "40414243",
+      "5051525354555657",
+      "606162636465666768696a6b6c6d6e6f"
+    ],
+    "roots": [
+      "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "fac54203e7cc696cf0dfcb42c92a1d9dbaf70ad9e621f4bd8d98662f00e3c125",
+      "aeb6bcfe274b70a14fb067a5e5578264db0fa9b51af5e0ba159158f329e06e77",
+      "d37ee418976dd95753c1c73862b9398fa2a2cf9b4ff0fdfe8b30cd95209614b7",
+      "4e3bbb1f7b478dcfe71fb631631519a3bca12c9aefca1612bfce4c13a86264d4",
+      "76e67dadbcdf1e10e1b74ddc608abd2f98dfb16fbce75277b5232a127f2087ef",
+      "ddb89be403809e325750d3d263cd78929c2942b7942a34b77e122c9594a74c8c",
+      "5dc9da79a70659a9ad559cb701ded9a2ab9d823aad2f4960cfe370eff4604328"
+    ]
+  },
+  "testKey": {
+    "note": "TEST ONLY. seed = SHA-256(\"mowa anchor test key 1 - TEST ONLY\").",
+    "seed": "dad58ceb09612d3daf6e2246f18246192ac42d5d71ced5fe58fa30ac9e2be78b",
+    "publicKey": "JQM/0Zztn3lHLmLXAWlnKcdo1k3U7vKTKIhczWdJ8Lk=",
+    "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+    "trust": {
+      "origin": "anchor-test.mowa.invalid/log-1",
+      "publicKey": "JQM/0Zztn3lHLmLXAWlnKcdo1k3U7vKTKIhczWdJ8Lk="
+    }
+  },
+  "entries": [
+    {
+      "type": "mowa.anchor-leaf/1",
+      "sessionId": "case-alpha",
+      "version": 4,
+      "resultHash": "86d965b8c80a4555b4a64eaccf2149c8b6a289c9ee85c9eb7861318d0bbc0f9a"
+    },
+    {
+      "type": "mowa.anchor-leaf/1",
+      "sessionId": "case-bravo",
+      "version": 0,
+      "resultHash": "fa34565a4d3caa32c4e81328c0eca0e30fc8b29040bc8b82034fd4d1805a0a59"
+    },
+    {
+      "type": "mowa.anchor-leaf/1",
+      "sessionId": "case-charlie",
+      "version": 12,
+      "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401"
+    },
+    {
+      "type": "mowa.anchor-leaf/1",
+      "sessionId": "case-delta",
+      "version": 7,
+      "resultHash": "cd229cebd40a3ec934f0c72a0b1fe4dcacc84b20045471fe3b225e38b81db878"
+    },
+    {
+      "type": "mowa.anchor-leaf/1",
+      "sessionId": "case-echo",
+      "version": 2,
+      "resultHash": "0aa73086a054f1ab9d8c995d756d28114e428ddb1488693f2ad3a2c7c65f123b"
+    }
+  ],
+  "leafHashes": [
+    "8819707dfe884394d72fd99edd65f6413bae9ad8064a0776bc121ab6052e130a",
+    "137a6ca83377b64ec10f6eb12c529b5cccf645c0a92dd86c602765616048cea9",
+    "8dd088ad04331e595fbbd189fff8a6c752c49d4fd3473010c3c26d79206c7692",
+    "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+    "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+  ],
+  "checkpoint": {
+    "type": "mowa.anchor-checkpoint/1",
+    "origin": "anchor-test.mowa.invalid/log-1",
+    "treeSize": 5,
+    "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+    "time": 1796292000000
+  },
+  "checkpointSignedBytes": "{\"origin\":\"anchor-test.mowa.invalid/log-1\",\"rootHash\":\"aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28\",\"time\":1796292000000,\"treeSize\":5,\"type\":\"mowa.anchor-checkpoint/1\"}",
+  "anchors": [
+    {
+      "type": "mowa.anchor/1",
+      "sessionId": "case-alpha",
+      "version": 4,
+      "resultHash": "86d965b8c80a4555b4a64eaccf2149c8b6a289c9ee85c9eb7861318d0bbc0f9a",
+      "leafIndex": 0,
+      "inclusionPath": [
+        "137a6ca83377b64ec10f6eb12c529b5cccf645c0a92dd86c602765616048cea9",
+        "d60c3fe8db0fe79015976edfb8fe622cf24831c9dd9a7e31bb0f0d7b66ebe3ee",
+        "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+      ],
+      "checkpoint": {
+        "type": "mowa.anchor-checkpoint/1",
+        "origin": "anchor-test.mowa.invalid/log-1",
+        "treeSize": 5,
+        "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+        "time": 1796292000000
+      },
+      "signatures": [
+        {
+          "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+          "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+        }
+      ]
+    },
+    {
+      "type": "mowa.anchor/1",
+      "sessionId": "case-bravo",
+      "version": 0,
+      "resultHash": "fa34565a4d3caa32c4e81328c0eca0e30fc8b29040bc8b82034fd4d1805a0a59",
+      "leafIndex": 1,
+      "inclusionPath": [
+        "8819707dfe884394d72fd99edd65f6413bae9ad8064a0776bc121ab6052e130a",
+        "d60c3fe8db0fe79015976edfb8fe622cf24831c9dd9a7e31bb0f0d7b66ebe3ee",
+        "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+      ],
+      "checkpoint": {
+        "type": "mowa.anchor-checkpoint/1",
+        "origin": "anchor-test.mowa.invalid/log-1",
+        "treeSize": 5,
+        "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+        "time": 1796292000000
+      },
+      "signatures": [
+        {
+          "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+          "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+        }
+      ]
+    },
+    {
+      "type": "mowa.anchor/1",
+      "sessionId": "case-charlie",
+      "version": 12,
+      "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+      "leafIndex": 2,
+      "inclusionPath": [
+        "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+        "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+        "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+      ],
+      "checkpoint": {
+        "type": "mowa.anchor-checkpoint/1",
+        "origin": "anchor-test.mowa.invalid/log-1",
+        "treeSize": 5,
+        "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+        "time": 1796292000000
+      },
+      "signatures": [
+        {
+          "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+          "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+        }
+      ]
+    },
+    {
+      "type": "mowa.anchor/1",
+      "sessionId": "case-delta",
+      "version": 7,
+      "resultHash": "cd229cebd40a3ec934f0c72a0b1fe4dcacc84b20045471fe3b225e38b81db878",
+      "leafIndex": 3,
+      "inclusionPath": [
+        "8dd088ad04331e595fbbd189fff8a6c752c49d4fd3473010c3c26d79206c7692",
+        "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+        "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+      ],
+      "checkpoint": {
+        "type": "mowa.anchor-checkpoint/1",
+        "origin": "anchor-test.mowa.invalid/log-1",
+        "treeSize": 5,
+        "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+        "time": 1796292000000
+      },
+      "signatures": [
+        {
+          "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+          "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+        }
+      ]
+    },
+    {
+      "type": "mowa.anchor/1",
+      "sessionId": "case-echo",
+      "version": 2,
+      "resultHash": "0aa73086a054f1ab9d8c995d756d28114e428ddb1488693f2ad3a2c7c65f123b",
+      "leafIndex": 4,
+      "inclusionPath": [
+        "3f0e63843dd1984ab997cee0f4ea0b9f452431e9c31e4f5ce7d704f6d95cb513"
+      ],
+      "checkpoint": {
+        "type": "mowa.anchor-checkpoint/1",
+        "origin": "anchor-test.mowa.invalid/log-1",
+        "treeSize": 5,
+        "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+        "time": 1796292000000
+      },
+      "signatures": [
+        {
+          "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+          "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+        }
+      ]
+    }
+  ],
+  "negative": [
+    {
+      "name": "inclusion path element changed",
+      "expect": "INCLUSION_PROOF_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "17d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "inclusion path element missing",
+      "expect": "INCLUSION_PROOF_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong leaf index",
+      "expect": "INCLUSION_PROOF_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 3,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "leaf index outside the tree",
+      "expect": "INCLUSION_PROOF_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 5,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "resultHash changed (a different history)",
+      "expect": "INCLUSION_PROOF_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "07e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "version changed",
+      "expect": "INCLUSION_PROOF_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 13,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "rootHash changed, signature kept",
+      "expect": "SIGNATURE_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "0ff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "time changed, signature kept",
+      "expect": "SIGNATURE_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000001
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "signature bit flipped",
+      "expect": "SIGNATURE_INVALID",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "nqumLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "signed by a key nobody trusts",
+      "expect": "NO_TRUSTED_SIGNATURE",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-1",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "035eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    },
+    {
+      "name": "origin changed (trusted key is bound to another log)",
+      "expect": "NO_TRUSTED_SIGNATURE",
+      "anchor": {
+        "type": "mowa.anchor/1",
+        "sessionId": "case-charlie",
+        "version": 12,
+        "resultHash": "b7e06a5a0a2bf320ee2dac63b20288635b94ad0bb34f998359aed15dd690b401",
+        "leafIndex": 2,
+        "inclusionPath": [
+          "07d9272b1b9ccab4e27f2f9d85e116d9f67dcb473e1607a7fb55c2dc83cf0e52",
+          "b1eb7b76690bd46158964a55042074915c21b7b562fe26a19b769237240350f1",
+          "f55c1f617ac07ba78104fa7f4d3f86ac77d680d5658f1890001886fb93e2baee"
+        ],
+        "checkpoint": {
+          "type": "mowa.anchor-checkpoint/1",
+          "origin": "anchor-test.mowa.invalid/log-2",
+          "treeSize": 5,
+          "rootHash": "aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28",
+          "time": 1796292000000
+        },
+        "signatures": [
+          {
+            "keyId": "b35eec400b4dc78e6eb29f7d2d2331a2425ae418b64ab851806e33b29ede0391",
+            "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61dELnVBjhxeE8UHVMrR9HOpD4jOP+0IN3G5mGN9wmL+Bw=="
+          }
+        ]
+      }
+    }
+  ]
+}

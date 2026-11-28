@@ -192,7 +192,14 @@ host SHOULD be able to export everything about a case as one JSON document:
 order (0, 1, 2, …), and every session's history must be complete from version 0.
 
 A verifier checks each step with the open kernel of the recorded version: recompute
-`resultHash`, check the chain, then run the step and compare the commit. The browser
+`resultHash`, check the chain, then run the step and compare the commit.
+
+**Anchors (draft, [anchoring.md](anchoring.md)).** A bundle MAY carry an `anchors` array.
+Each anchor proves that an issuer was shown a session's history up to one version, no
+later than a given time, so a bundle that has been cut short or rebuilt fails. The array
+is outside every hash, and the format stays `mowa.verification-bundle/1`. A host that
+holds anchors for an exported session SHOULD include them. Verifiers report anchors
+separately from integrity, and require them only when asked (`--require-anchor`). The browser
 host produces this format (`exportVerificationBundle`, section 8). The format is
 version 1 and may still change before 1.0; a standalone verification tool will follow.
 
