@@ -2,7 +2,7 @@
 // contract, people acting from a second process on the same database, and the exported
 // record verifying with @mowaos/verify.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -355,5 +355,97 @@ describe("first run: try, verify, serve --example", () => {
     const both = run(["serve", "--example", "--flow", flowPath]);
     assert.equal(both.code, 2);
     assert.match(both.stderr, /--flow or --example, not both/);
+  });
+});
+
+describe("anchors: import, list, export, verify", () => {
+  const V = JSON.parse(readFileSync(resolve(here, "../../../docs/vectors/anchor.json"), "utf8"));
+  const ORIGIN = V.testKey.trust.origin;
+  const KEY = V.testKey.trust.publicKey;
+  const exec = (args) => {
+    try {
+      const stdout = execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      return { code: 0, stdout, stderr: "" };
+    } catch (err) {
+      return { code: err.status, stdout: err.stdout, stderr: err.stderr };
+    }
+  };
+
+  it("a person imports an issued anchor; the export carries it; verify checks it with the new flags", async () => {
+    const { canon } = await import("@mowaos/verify");
+    const { createHash, createPrivateKey, sign } = await import("node:crypto");
+    const dir = mkdtempSync(join(tmpdir(), "mowa-mcp-anchors-"));
+    const db = join(dir, "a.db");
+
+    // A real case, started and moved on by the agent over MCP.
+    const server = startServer(["--flow", flowPath, "--db", db, "--facts", join(here, "../examples/facts.json")]);
+    const started = await server.call("mowa_start_case");
+    const caseId = started.structuredContent.case.caseId;
+    await server.call("mowa_propose", { caseId, event: "PROPOSE_TOOL_CALL", payload: { tool: "t" } });
+    await server.close();
+    const bundlePath = join(dir, "plain.json");
+    assert.equal(exec(["export", caseId, "--out", bundlePath, "--db", db]).code, 0);
+    const plain = JSON.parse(readFileSync(bundlePath, "utf8"));
+    const last = plain.sessions[0].steps.at(-1).commit;
+
+    // An issuer's anchor for the final step: a two-leaf tree, signed with the test key.
+    const sha = (...p) => createHash("sha256").update(Buffer.concat(p.map((x) => Buffer.from(x)))).digest();
+    const entry = { type: "mowa.anchor-leaf/1", sessionId: caseId, version: last.newSession.version, resultHash: last.audit.resultHash };
+    const other = Buffer.from(canon({ type: "mowa.anchor-leaf/1", sessionId: "other", version: 0, resultHash: "a".repeat(64) }));
+    const [l0, l1] = [sha([0], Buffer.from(canon(entry))), sha([0], other)];
+    const checkpoint = { type: "mowa.anchor-checkpoint/1", origin: ORIGIN, treeSize: 2, rootHash: sha([1], l0, l1).toString("hex"), time: 1_000 };
+    const priv = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(V.testKey.seed, "hex")]), format: "der", type: "pkcs8" });
+    const anchor = {
+      ...entry, type: "mowa.anchor/1", leafIndex: 0, inclusionPath: [l1.toString("hex")], checkpoint,
+      signatures: [{ keyId: V.testKey.keyId, signature: sign(null, Buffer.from(canon(checkpoint)), priv).toString("base64") }],
+    };
+    const anchorsPath = join(dir, "anchors.json");
+    writeFileSync(anchorsPath, JSON.stringify([anchor]));
+
+    // Import: inclusion checked always, the signature too with --trust; re-import is a no-op.
+    let r = exec(["anchors", "import", anchorsPath, "--db", db, "--trust", `${ORIGIN}=${KEY}`]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^Imported 1 anchor\(s\)\.$/m);
+    r = exec(["anchors", "import", anchorsPath, "--db", db]);
+    assert.match(r.stdout, /Imported 0 anchor\(s\); 1 already stored\. Signatures were not checked/);
+    r = exec(["anchors", "list", caseId, "--db", db]);
+    assert.match(r.stdout, new RegExp(`step ${entry.version}  1970-01-01T00:00:01.000Z  ${ORIGIN.replace(/[./]/g, "\\$&")}  tree 2, leaf 0`));
+
+    // Bad anchors never reach the database.
+    const broken = join(dir, "broken.json");
+    writeFileSync(broken, JSON.stringify([{ ...anchor, inclusionPath: ["b".repeat(64)] }]));
+    r = exec(["anchors", "import", broken, "--db", db]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /anchor 0 not imported: The anchor's leaf does not lead to the checkpoint's root/);
+    const { generateKeyPairSync } = await import("node:crypto");
+    const stranger = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).subarray(12).toString("base64");
+    r = exec(["anchors", "import", anchorsPath, "--db", db, "--trust", `${ORIGIN}=${stranger}`]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /No signature by a key trusted/);
+
+    // Export carries the anchor; verify reads the flags like mowa-verify, flag before path included.
+    const anchoredPath = join(dir, "anchored.json");
+    assert.equal(exec(["export", caseId, "--out", anchoredPath, "--db", db]).code, 0);
+    assert.equal(JSON.parse(readFileSync(anchoredPath, "utf8")).anchors.length, 1);
+    r = exec(["verify", "--require-anchor=final", anchoredPath, "--trust", `${ORIGIN}=${KEY}`]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^PASS: /);
+    assert.match(r.stdout, /^ANCHORED \(required at the final step\)$/m);
+    r = exec(["verify", anchoredPath]);
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /NOT CHECKED: Anchors are present, but no trusted key was given/);
+    r = exec(["verify", "--require-anchor", anchoredPath]);
+    assert.equal(r.code, 1, "required but not checkable");
+    r = exec(["verify", anchoredPath, "--trust", `${ORIGIN}=${KEY}`, "--require-anchor", "--max-anchor-age", "1d"]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /older than the allowed age/);
+    r = exec(["verify", anchoredPath, "--max-anchor-age", "1d"]);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /needs --require-anchor/);
+    // The same report as mowa-verify, line for line.
+    const standalone = spawnSync(process.execPath, [resolve(here, "../../verify/dist/cli.js"), anchoredPath, "--trust", `${ORIGIN}=${KEY}`], { encoding: "utf8" });
+    const ours = spawnSync(process.execPath, [cli, "verify", anchoredPath, "--trust", `${ORIGIN}=${KEY}`], { encoding: "utf8" });
+    assert.equal(ours.stdout, standalone.stdout);
+    assert.equal(ours.stderr, standalone.stderr);
   });
 });

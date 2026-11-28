@@ -11,6 +11,7 @@ export * from "./spec-hash.js";
 export * from "./anchor.js";
 export * from "./anchor-report.js";
 export * from "./format.js";
+export * from "./options.js";
 export { jsonEqual, verifyBundleWith } from "./verify-core.js";
 
 export async function verifyBundle(

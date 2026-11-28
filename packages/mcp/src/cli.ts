@@ -4,7 +4,8 @@
 //
 //   mowa-mcp try     [--full] [--slow]                                   (a scripted first run, no setup)
 //   mowa-mcp serve   --flow flow.json | --example [--facts facts.json] [--db path]   (stdio, for the agent's MCP client)
-//   mowa-mcp verify  <bundle.json> [--json]
+//   mowa-mcp verify  <bundle.json> [--json] [--trust …] [--require-anchor[=final]] [--max-anchor-age …]
+//   mowa-mcp anchors import <file> [--trust …] | anchors list <caseId>   [--db path]
 //   mowa-mcp cases   [--db path]
 //   mowa-mcp show    <caseId> [--db path]
 //   mowa-mcp act     <caseId> <EVENT> --as <ACTOR_TYPE> [--id name] [--payload json] [--expect hash] [--facts f]
@@ -33,8 +34,13 @@ The agent (over MCP):
   mowa-mcp serve --flow flow.json [--facts facts.json] [--db path]
   mowa-mcp serve --example               the flow from 'try': a tool call, policy checks, a person's approval
 
-Check a record (offline, same checks as npx @mowaos/verify):
-  mowa-mcp verify <bundle.json> [--json]
+Check a record (offline, same checks and report as npx @mowaos/verify):
+  mowa-mcp verify <bundle.json> [--json] [--trust <origin>=<key> | <file>]...
+                  [--require-anchor[=final]] [--max-anchor-age <n><s|m|h|d>]
+
+Anchors (docs/anchoring.md), for people:
+  mowa-mcp anchors import <file> [--trust ...]   store issued anchors; exports then carry them
+  mowa-mcp anchors list <caseId>
 
 People (in a terminal):
   mowa-mcp cases                         list cases
@@ -50,16 +56,30 @@ Options:
                  with --example and no facts file, the example's own facts: all checks PASS)
 Keep both where the agent cannot write.`;
 
+/** Flags that never take a value, so the next argument stays positional. */
+const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "require-anchor", "help"]);
+/** Flags that may be given more than once; their values are joined with newlines. */
+const REPEATABLE_FLAGS = new Set(["trust"]);
+
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string> } {
   const positional: string[] = [];
   const flags: Record<string, string> = {};
+  const set = (key: string, value: string) => {
+    flags[key] = REPEATABLE_FLAGS.has(key) && flags[key] !== undefined ? `${flags[key]}\n${value}` : value;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith("--")) {
+      const eq = a.indexOf("=");
+      if (eq > 2) {
+        set(a.slice(2, eq), a.slice(eq + 1)); // --key=value
+        continue;
+      }
+      const key = a.slice(2);
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith("--")) flags[a.slice(2)] = "true";
+      if (BOOLEAN_FLAGS.has(key) || next === undefined || next.startsWith("--")) set(key, "true");
       else {
-        flags[a.slice(2)] = next;
+        set(key, next);
         i++;
       }
     } else positional.push(a);
@@ -111,6 +131,32 @@ async function openHost(flags: Record<string, string>, withFlow: boolean): Promi
   }
 }
 
+/** --trust, --require-anchor[=final] and --max-anchor-age, parsed as mowa-verify does. */
+async function anchorOptions(flags: Record<string, string>, verify: typeof import("@mowaos/verify")) {
+  const trust: Awaited<ReturnType<typeof verify.trustedKey>>[] = [];
+  try {
+    for (const value of flags.trust ? flags.trust.split("\n") : []) {
+      const entries = existsSync(value) ? verify.parseTrustFile(readFileSync(value, "utf8")) : [verify.parseTrustSpec(value)];
+      for (const [origin, key] of entries) trust.push(await verify.trustedKey(origin, key));
+    }
+  } catch (err) {
+    fail((err as Error).message);
+  }
+  const ra = flags["require-anchor"];
+  if (ra !== undefined && !["true", "any", "final"].includes(ra)) fail("--require-anchor takes no value, or =final");
+  const requireAnchor: false | "any" | "final" = ra === undefined ? false : ra === "final" ? "final" : "any";
+  let maxAnchorAgeMs: number | undefined;
+  if (flags["max-anchor-age"] !== undefined) {
+    if (!requireAnchor) fail("--max-anchor-age needs --require-anchor");
+    try {
+      maxAnchorAgeMs = verify.parseDuration(flags["max-anchor-age"]);
+    } catch (err) {
+      fail((err as Error).message);
+    }
+  }
+  return { trust, requireAnchor, maxAnchorAgeMs };
+}
+
 function readStdin(): Promise<string> {
   return new Promise((done) => {
     let text = "";
@@ -142,32 +188,64 @@ async function main(): Promise<void> {
       } catch (err) {
         fail(`cannot read bundle ${target}: ${(err as Error).message}`);
       }
-      const { verifyBundle } = await import("@mowaos/verify");
-      const report = await verifyBundle(bundle);
+      const verify = await import("@mowaos/verify");
+      const options = await anchorOptions(flags, verify);
+      const report = await verify.verifyBundle(bundle, options);
       if (flags.json === "true") print(report);
-      else if (report.ok) {
-        print(
-          `PASS: ${report.sessionsChecked} session(s), ${report.totalStepsVerified} step(s), ${report.flowsChecked} flow(s) verified (kernel ${report.verifierKernelVersion}).`
-        );
-        for (const s of report.sessions) print(`  - ${s.sessionId}: ${s.stepsVerified} steps (v${s.finalVersion}, resultHash ${s.finalResultHash})`);
-      } else {
-        // Same streams as mowa-verify: PASS on stdout, FAIL on stderr.
-        const lines = [`FAIL: ${report.errors.length} verification error(s) found.`];
-        for (const e of report.errors) {
-          const where = [
-            e.scope,
-            e.sessionId ? `session=${e.sessionId}` : null,
-            e.stepIndex !== undefined ? `step=${e.stepIndex}` : null,
-            e.field ? `field=${e.field}` : null,
-          ]
-            .filter(Boolean)
-            .join(" ");
-          lines.push(`  [${where}] ${e.message}`);
-        }
-        process.stderr.write(lines.join("\n") + "\n");
+      else {
+        // Same report and streams as mowa-verify.
+        const { stdout, stderr } = verify.formatReport(report);
+        if (stdout.length) process.stdout.write(stdout.join("\n") + "\n");
+        if (stderr.length) process.stderr.write(stderr.join("\n") + "\n");
       }
       process.exitCode = report.ok ? 0 : 1;
       return;
+    }
+    case "anchors": {
+      const [sub, arg] = rest;
+      if (sub === "import") {
+        if (!arg) fail("anchors import needs a file: a JSON array of anchors, or a bundle with an anchors block");
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(arg === "-" ? await readStdin() : readFileSync(resolve(arg), "utf8"));
+        } catch (err) {
+          fail(`cannot read anchors ${arg}: ${(err as Error).message}`);
+        }
+        const list = Array.isArray(parsed) ? parsed : (parsed as { anchors?: unknown })?.anchors;
+        if (!Array.isArray(list) || list.length === 0) fail("no anchors found: expected a JSON array, or an object with an 'anchors' array");
+        // Check each anchor fully before the host stores it: its inclusion path always,
+        // and its signature too when --trust is given.
+        const verify = await import("@mowaos/verify");
+        const { trust } = await anchorOptions(flags, verify);
+        for (const [i, raw] of list.entries()) {
+          try {
+            const anchor = verify.parseAnchor(raw);
+            if (trust.length > 0) await verify.checkAnchor(anchor, trust);
+            else await verify.checkInclusion(anchor);
+          } catch (err) {
+            fail(`anchor ${i} not imported: ${(err as Error).message}`, 1);
+          }
+        }
+        const host = await openHost(flags, false);
+        try {
+          const { imported, unchanged } = await host.importAnchors(list);
+          print(`Imported ${imported} anchor(s)${unchanged ? `; ${unchanged} already stored` : ""}.${trust.length ? "" : " Signatures were not checked (no --trust); verifiers check them."}`);
+        } catch (err) {
+          fail((err as Error).message, 1);
+        }
+        return;
+      }
+      if (sub === "list") {
+        if (!arg) fail("anchors list needs a case id");
+        const host = await openHost(flags, false);
+        const anchors = await host.anchors(arg);
+        if (!anchors.length) print(`No anchors for ${arg}.`);
+        for (const a of anchors) {
+          print(`  step ${a.version}  ${new Date(a.checkpoint.time).toISOString()}  ${a.checkpoint.origin}  tree ${a.checkpoint.treeSize}, leaf ${a.leafIndex}`);
+        }
+        return;
+      }
+      fail("anchors needs 'import <file>' or 'list <caseId>'");
     }
     case "serve": {
       const host = await openHost(flags, true);

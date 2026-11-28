@@ -214,6 +214,40 @@ export interface VerificationBundle {
   }>;
   /** Reference data named in `contextRefs`, or where to obtain it. Supplied by the caller. */
   contextData: Record<string, unknown>;
+  /** Anchors for these sessions (docs/anchoring.md, section 5). Present only when there are any. */
+  anchors?: BundleAnchor[];
+}
+
+/** One anchor, as issued and as carried in a bundle (docs/anchoring.md, section 5). */
+export interface BundleAnchor {
+  type: "mowa.anchor/1";
+  sessionId: string;
+  version: number;
+  resultHash: string;
+  leafIndex: number;
+  inclusionPath: string[];
+  checkpoint: {
+    type: "mowa.anchor-checkpoint/1";
+    origin: string;
+    treeSize: number;
+    rootHash: string;
+    time: number;
+  };
+  signatures: { keyId: string; signature: string }[];
+}
+
+/**
+ * Thrown by `importAnchors` when an anchor does not fit this host's records. Nothing
+ * from the call is stored.
+ */
+export class AnchorImportError extends Error {
+  constructor(
+    public readonly index: number,
+    public readonly reason: string
+  ) {
+    super(`Anchor ${index} not imported: ${reason}`);
+    this.name = "AnchorImportError";
+  }
 }
 
 export class IdempotencyConflictError extends Error {

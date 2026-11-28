@@ -15,8 +15,10 @@
 import { WasmKernelBridge } from "./kernel.js";
 import { MemorySessionLock, type SessionLock } from "./locks.js";
 import { OutboxDispatcher } from "./outbox.js";
-import { MemoryStorage, type MowaStorage } from "./storage.js";
+import { anchorKey, MemoryStorage, type MowaStorage } from "./storage.js";
 import {
+  AnchorImportError,
+  type BundleAnchor,
   FlowHandleNotFoundError,
   IdempotencyConflictError,
   IncompleteStepHistoryError,
@@ -292,12 +294,105 @@ export class MowaBrowserHost {
       });
     }
 
+    const anchors: BundleAnchor[] = [];
+    if (this.storage.getAnchors) {
+      for (const sessionId of sessionIds) anchors.push(...(await this.storage.getAnchors(sessionId)));
+    }
+
     return {
       format: "mowa.verification-bundle/1",
       kernelVersion: this.kernel.getVersion(),
       flows,
       sessions,
       contextData,
+      // Omitted when empty, so bundles without anchors are exactly as before 0.7.0.
+      ...(anchors.length > 0 ? { anchors } : {}),
     };
   }
+
+  /**
+   * Stores anchors from an issuer (docs/anchoring.md), so that exported bundles carry
+   * them. Each anchor must fit this host's records: its session exists, and the step at
+   * its version has its `resultHash`. Its inclusion path and signatures are not checked
+   * here: verifiers check every anchor in full, with the keys they trust. All anchors
+   * are checked before any is stored; an anchor already stored is skipped.
+   */
+  async importAnchors(input: unknown[]): Promise<{ imported: number; unchanged: number }> {
+    const save = this.storage.saveAnchor?.bind(this.storage);
+    const load = this.storage.getAnchors?.bind(this.storage);
+    if (!save || !load) throw new Error("This storage does not support anchors (saveAnchor, getAnchors).");
+    if (!Array.isArray(input)) throw new AnchorImportError(0, "expected an array of anchors");
+
+    const fresh: BundleAnchor[] = [];
+    let unchanged = 0;
+    const seen = new Set<string>();
+    for (const [i, raw] of input.entries()) {
+      const problem = anchorShapeProblem(raw);
+      if (problem) throw new AnchorImportError(i, problem);
+      const anchor = structuredClone(raw) as BundleAnchor;
+      const steps = await this.storage.getSteps(anchor.sessionId);
+      if (steps.length === 0) throw new AnchorImportError(i, `no session '${anchor.sessionId}' in this host`);
+      const step = steps.find((s) => s.version === anchor.version);
+      if (!step) throw new AnchorImportError(i, `session '${anchor.sessionId}' has no step ${anchor.version}`);
+      if (step.commit.audit.resultHash !== anchor.resultHash) {
+        throw new AnchorImportError(i, `step ${anchor.version} of '${anchor.sessionId}' has a different resultHash: the anchor is for another history`);
+      }
+      const key = anchorKey(anchor);
+      const stored = (await load(anchor.sessionId)).find((a) => anchorKey(a) === key);
+      if (stored) {
+        if (JSON.stringify(canonicalOrder(stored)) !== JSON.stringify(canonicalOrder(anchor))) {
+          throw new AnchorImportError(i, "a different anchor for the same session, step, log and tree is already stored");
+        }
+        unchanged += 1;
+        continue;
+      }
+      if (seen.has(key)) {
+        unchanged += 1;
+        continue;
+      }
+      seen.add(key);
+      fresh.push(anchor);
+    }
+    for (const anchor of fresh) await save(anchor);
+    return { imported: fresh.length, unchanged };
+  }
+}
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const isIndex = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+
+/** Shape only; no hashing (that is the verifier's job). Null when the shape is right. */
+function anchorShapeProblem(x: unknown): string | null {
+  if (typeof x !== "object" || x === null || Array.isArray(x)) return "not an object";
+  const a = x as Record<string, unknown>;
+  const cp = a.checkpoint as Record<string, unknown> | undefined;
+  if (a.type !== "mowa.anchor/1") return "type must be 'mowa.anchor/1'";
+  if (typeof a.sessionId !== "string" || !a.sessionId) return "sessionId must be a non-empty string";
+  if (!isIndex(a.version)) return "version must be a non-negative safe integer";
+  if (typeof a.resultHash !== "string" || !HEX64.test(a.resultHash)) return "resultHash must be 64 lowercase hex characters";
+  if (!isIndex(a.leafIndex)) return "leafIndex must be a non-negative safe integer";
+  if (!Array.isArray(a.inclusionPath) || !a.inclusionPath.every((h) => typeof h === "string" && HEX64.test(h))) {
+    return "inclusionPath must be an array of 64-character hex strings";
+  }
+  if (typeof cp !== "object" || cp === null || cp.type !== "mowa.anchor-checkpoint/1") return "checkpoint type must be 'mowa.anchor-checkpoint/1'";
+  if (typeof cp.origin !== "string" || !cp.origin) return "checkpoint origin must be a non-empty string";
+  if (!isIndex(cp.treeSize) || !isIndex(cp.time)) return "checkpoint treeSize and time must be non-negative safe integers";
+  if (typeof cp.rootHash !== "string" || !HEX64.test(cp.rootHash)) return "checkpoint rootHash must be 64 lowercase hex characters";
+  if (!Array.isArray(a.signatures) || a.signatures.length === 0) return "signatures must be a non-empty array";
+  for (const sig of a.signatures as unknown[]) {
+    const s = sig as Record<string, unknown>;
+    if (typeof s !== "object" || s === null || typeof s.keyId !== "string" || typeof s.signature !== "string") {
+      return "each signature must be { keyId, signature }";
+    }
+  }
+  return null;
+}
+
+/** Same content, same key order: for comparing two stored copies. */
+function canonicalOrder(x: unknown): unknown {
+  if (Array.isArray(x)) return x.map(canonicalOrder);
+  if (x && typeof x === "object") {
+    return Object.fromEntries(Object.keys(x).sort().map((k) => [k, canonicalOrder((x as Record<string, unknown>)[k])]));
+  }
+  return x;
 }

@@ -6,6 +6,8 @@
 import type { DatabaseSync, SqlValue } from "node:sqlite";
 
 import {
+  anchorKey,
+  type BundleAnchor,
   CasConflictError,
   type Commit,
   type CommitRecord,
@@ -33,6 +35,9 @@ CREATE TABLE IF NOT EXISTS outbox (
   next_attempt_at INTEGER NOT NULL, created_at INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox (status, next_attempt_at, outbox_id);
 CREATE TABLE IF NOT EXISTS step_meta (transition_id TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS anchors (
+  anchor_key TEXT PRIMARY KEY, session_id TEXT NOT NULL, version INTEGER NOT NULL, time INTEGER NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS anchors_by_session ON anchors (session_id, version, time);
 `;
 
 /** Host-side metadata for a step. Never hashed; for tracing and display only. */
@@ -207,6 +212,19 @@ export class SqliteStorage implements MowaStorage {
           .run(out.outboxId, sessionId, out.status, out.nextAttemptAt, out.createdAt, JSON.stringify(out));
       }
     });
+  }
+
+  async saveAnchor(anchor: BundleAnchor): Promise<void> {
+    this.db
+      .prepare("INSERT OR REPLACE INTO anchors (anchor_key, session_id, version, time, json) VALUES (?, ?, ?, ?, ?)")
+      .run(anchorKey(anchor), anchor.sessionId, anchor.version, anchor.checkpoint.time, JSON.stringify(anchor));
+  }
+
+  async getAnchors(sessionId: string): Promise<BundleAnchor[]> {
+    return this.db
+      .prepare("SELECT json FROM anchors WHERE session_id = ? ORDER BY version, time, anchor_key")
+      .all(sessionId)
+      .map((r) => JSON.parse(r.json as string) as BundleAnchor);
   }
 
   // ---- beyond MowaStorage: what the MCP server and the review commands need ----

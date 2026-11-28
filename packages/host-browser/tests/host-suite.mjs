@@ -86,6 +86,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
   const {
     MowaBrowserHost,
     WasmKernelBridge,
+    AnchorImportError,
     MemorySessionLock,
     OutboxDispatcher,
     IdempotencyConflictError,
@@ -843,6 +844,60 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
       assert.equal(await storage.getIdempotency(stale.dedupKey), null, "no duplicate record");
       assert.equal((await storage.getSteps("S_CAS")).length, 2, "no step record");
       for (const effect of stale.outbox) assert.equal(await storage.getOutbox(effect.id), null, "no outbox record");
+    });
+
+    it("16. anchors: imported only when they fit the records, exported only when present", async () => {
+      const storage = await makeStorage();
+      const host = new MowaBrowserHost(kernel, { storage });
+      const { flowHash } = await host.installFlow(sampleFlow());
+      const ev = (id, type, ts) => ({
+        id, type, source: "test", caseId: "CASE_ANCHOR", timestamp: ts,
+        idempotencyKey: `k_${id}`, actor: { type: "SYSTEM", id: "S" }, payload: {},
+      });
+      const start = await host.startSession({ sessionId: "S_ANC", event: ev("E0", "INIT", 1), flowHash, ctx: { asOf: 1, contextRefs: {} } });
+      const step1 = await host.advanceSession({
+        sessionId: "S_ANC", event: ev("E1", "SUBMIT_DOCS", 2), facts: { facts: { "doc:invoice": "VERIFIED" } }, ctx: { asOf: 2, contextRefs: {} },
+      });
+
+      // No anchors yet: the export has no anchors field at all.
+      const plain = await host.exportVerificationBundle(["S_ANC"]);
+      assert.equal("anchors" in plain, false);
+
+      // The host checks shape and the match with its own steps; hashing is the verifier's job.
+      const h = (c) => c.repeat(64);
+      const anchor = (version, resultHash, over = {}) => ({
+        type: "mowa.anchor/1", sessionId: "S_ANC", version, resultHash, leafIndex: 0, inclusionPath: [h("a")],
+        checkpoint: { type: "mowa.anchor-checkpoint/1", origin: "test/log", treeSize: 2, rootHash: h("b"), time: 1000 + version },
+        signatures: [{ keyId: h("c"), signature: "AAAA" }],
+        ...over,
+      });
+      const a0 = anchor(0, start.audit.resultHash);
+      const a1 = anchor(1, step1.audit.resultHash);
+
+      const refuse = async (list, pattern) =>
+        assert.rejects(host.importAnchors(list), (err) => err instanceof AnchorImportError && pattern.test(err.message));
+      await refuse([a0, anchor(1, h("d"))], /different resultHash/);
+      await refuse([anchor(5, h("d"))], /has no step 5/);
+      await refuse([{ ...a0, sessionId: "S_NOPE" }], /no session 'S_NOPE'/);
+      await refuse([{ ...a0, type: "mowa.anchor/2" }], /type must be/);
+      await refuse([{ ...a0, inclusionPath: ["XYZ"] }], /inclusionPath/);
+      await refuse([{ ...a0, signatures: [] }], /signatures/);
+      assert.deepEqual(await storage.getAnchors("S_ANC"), [], "a refused batch stores nothing, not even its valid anchors");
+
+      assert.deepEqual(await host.importAnchors([a1, a0, a0]), { imported: 2, unchanged: 1 });
+      assert.deepEqual(await host.importAnchors([a0]), { imported: 0, unchanged: 1 }, "importing again is a no-op");
+      await refuse([{ ...a0, leafIndex: 1 }], /different anchor for the same session, step, log and tree/);
+
+      const bundle = await host.exportVerificationBundle(["S_ANC"]);
+      assert.deepEqual(bundle.anchors, [a0, a1], "exported in version order");
+
+      // Storage without anchor support exports none and refuses imports.
+      const bare = new Proxy(storage, {
+        get: (t, k) => (k === "saveAnchor" || k === "getAnchors" ? undefined : typeof t[k] === "function" ? t[k].bind(t) : t[k]),
+      });
+      const bareHost = new MowaBrowserHost(kernel, { storage: bare });
+      assert.equal("anchors" in (await bareHost.exportVerificationBundle(["S_ANC"])), false);
+      await assert.rejects(bareHost.importAnchors([a0]), /does not support anchors/);
     });
   });
 }

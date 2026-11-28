@@ -292,11 +292,20 @@ export async function checkAnchor(anchor: Anchor, trust: TrustedKey[]): Promise<
   if (signers.length === 0) {
     throw new AnchorCheckError("NO_TRUSTED_SIGNATURE", `No signature by a key trusted for '${cp.origin}'.`);
   }
+  await checkInclusion(anchor);
+  return signers;
+}
+
+/**
+ * Step 2 alone: the anchor's leaf leads to its checkpoint's root. Needs no trusted key,
+ * so it proves only that the anchor is internally consistent, not who issued it.
+ */
+export async function checkInclusion(anchor: Anchor): Promise<void> {
+  const cp = anchor.checkpoint;
   const inclusionFail = () =>
     new AnchorCheckError("INCLUSION_PROOF_INVALID", "The anchor's leaf does not lead to the checkpoint's root.");
   if (anchor.leafIndex >= cp.treeSize || !anchor.inclusionPath.every((h) => HEX64.test(h))) throw inclusionFail();
   const leaf = await leafHash(leafBytes(anchor.sessionId, anchor.version, anchor.resultHash));
   const ok = await verifyInclusion(anchor.leafIndex, cp.treeSize, leaf, anchor.inclusionPath.map(fromHex), fromHex(cp.rootHash));
   if (!ok) throw inclusionFail();
-  return signers;
 }

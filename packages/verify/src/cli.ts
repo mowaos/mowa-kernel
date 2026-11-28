@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { trustedKey, type TrustedKey } from "./anchor.js";
 import { formatReport } from "./format.js";
+import { parseDuration, parseTrustFile, parseTrustSpec } from "./options.js";
 import { verifyBundle } from "./verify.js";
 
 function usage(): void {
@@ -28,25 +29,20 @@ function bail(message: string): never {
   process.exit(2);
 }
 
-/** `<origin>=<base64 key>`; the origin ends at the first '=' (base64 keys end in one). */
 function trustEntries(value: string): [string, string][] {
-  const lines = existsSync(value)
-    ? readFileSync(value, "utf8")
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l && !l.startsWith("#"))
-    : [value];
-  return lines.map((line) => {
-    const at = line.indexOf("=");
-    if (at <= 0) bail(`--trust expects <origin>=<base64 key> or a file of them, got '${line}'.`);
-    return [line.slice(0, at), line.slice(at + 1)];
-  });
+  try {
+    return existsSync(value) ? parseTrustFile(readFileSync(value, "utf8")) : [parseTrustSpec(value)];
+  } catch (err) {
+    bail((err as Error).message);
+  }
 }
 
 function duration(value: string): number {
-  const m = /^(\d+)(s|m|h|d)$/.exec(value);
-  if (!m) bail(`--max-anchor-age expects a whole number and a unit (s, m, h, d), such as 30d; got '${value}'.`);
-  return Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
+  try {
+    return parseDuration(value);
+  } catch (err) {
+    bail((err as Error).message);
+  }
 }
 
 async function main(): Promise<void> {

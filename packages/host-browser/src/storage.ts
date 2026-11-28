@@ -22,6 +22,7 @@ import type {
   IdempotencyRecord,
   OutboxRecord,
   OutboxStatus,
+  BundleAnchor,
   StepRecord,
   TransitionAudit,
   WorkflowSession,
@@ -65,6 +66,23 @@ export interface MowaStorage {
     commit: Commit,
     record: CommitRecord
   ): Promise<void>;
+
+  /**
+   * Optional (since 0.7.0): store an anchor, replacing one with the same `anchorKey`.
+   * Storage without anchor support simply exports no anchors.
+   */
+  saveAnchor?(anchor: BundleAnchor): Promise<void>;
+  /** Optional (since 0.7.0): a session's anchors, by version, then checkpoint time. */
+  getAnchors?(sessionId: string): Promise<BundleAnchor[]>;
+}
+
+/** One stored anchor per session, version, log and tree root. */
+export function anchorKey(a: BundleAnchor): string {
+  return [a.sessionId, a.version, a.checkpoint.origin, a.checkpoint.rootHash].join("\u0000");
+}
+
+function anchorOrder(a: BundleAnchor, b: BundleAnchor): number {
+  return a.version - b.version || a.checkpoint.time - b.checkpoint.time || (anchorKey(a) < anchorKey(b) ? -1 : 1);
 }
 
 function stepRecord(sessionId: string, commit: Commit, record: CommitRecord): StepRecord {
@@ -96,6 +114,18 @@ export class MemoryStorage implements MowaStorage {
   private readonly auditLog = new Map<string, TransitionAudit>();
   private readonly outbox = new Map<string, OutboxRecord>();
   private readonly steps = new Map<string, StepRecord>();
+  private readonly anchors = new Map<string, BundleAnchor>();
+
+  async saveAnchor(anchor: BundleAnchor): Promise<void> {
+    this.anchors.set(anchorKey(anchor), structuredClone(anchor));
+  }
+
+  async getAnchors(sessionId: string): Promise<BundleAnchor[]> {
+    return [...this.anchors.values()]
+      .filter((a) => a.sessionId === sessionId)
+      .sort(anchorOrder)
+      .map((a) => structuredClone(a));
+  }
 
   async getSteps(sessionId: string): Promise<StepRecord[]> {
     return [...this.steps.values()]
@@ -253,7 +283,7 @@ export class IndexedDbStorage implements MowaStorage {
 
   constructor(
     private readonly dbName = "mowa_kernel_db",
-    private readonly version = 3
+    private readonly version = 4
   ) {}
 
   private getDb(): Promise<IDBDatabase> {
@@ -285,6 +315,11 @@ export class IndexedDbStorage implements MowaStorage {
         if (!db.objectStoreNames.contains("steps")) {
           const steps = db.createObjectStore("steps", { keyPath: "transitionId" });
           steps.createIndex("sessionId_version", ["sessionId", "version"], { unique: true });
+        }
+        // DB v4: anchors (docs/anchoring.md).
+        if (!db.objectStoreNames.contains("anchors")) {
+          const anchors = db.createObjectStore("anchors", { keyPath: "key" });
+          anchors.createIndex("sessionId", "sessionId", { unique: false });
         }
         let outboxStore: IDBObjectStore;
         if (!db.objectStoreNames.contains("outbox")) {
@@ -333,6 +368,26 @@ export class IndexedDbStorage implements MowaStorage {
       const store = tx.objectStore("flows");
       const req = store.get(flowHash);
       req.onsuccess = () => resolve(req.result?.definition ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async saveAnchor(anchor: BundleAnchor): Promise<void> {
+    const db = await this.getDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("anchors", "readwrite");
+      const req = tx.objectStore("anchors").put({ key: anchorKey(anchor), sessionId: anchor.sessionId, anchor });
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async getAnchors(sessionId: string): Promise<BundleAnchor[]> {
+    const db = await this.getDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("anchors", "readonly");
+      const req = tx.objectStore("anchors").index("sessionId").getAll(sessionId);
+      req.onsuccess = () => resolve(((req.result ?? []) as { anchor: BundleAnchor }[]).map((r) => r.anchor).sort(anchorOrder));
       req.onerror = () => reject(req.error);
     });
   }

@@ -146,10 +146,83 @@ export async function selftest() {
     check($("badge").textContent.startsWith("PASS"), "bad link left the page broken");
     log.push("bad replay link rejected cleanly");
 
+    progress("indexeddb anchors");
+    log.push(await indexedDbAnchors());
+
     await post({ ok: true, log, kernel: $("version").textContent });
   } catch (err) {
     await post({ ok: false, log, error: err.message });
   }
+}
+
+// IndexedDbStorage in a real browser: a database created by the v3 schema is upgraded
+// to v4 (the anchors store), a case runs on it, an anchor issued here with WebCrypto is
+// imported, survives a fresh connection, is exported, and verifies in the browser.
+async function indexedDbAnchors() {
+  const host = await import("@mowaos/host-browser");
+  const verify = await import("@mowaos/verify");
+  const { loadKernel } = await import("@mowaos/kernel");
+  const kernel = await loadKernel();
+  const name = `mowa-selftest-${Date.now()}`;
+
+  // 1. The v3 schema, as an existing user's database has it: no anchors store.
+  await new Promise((resolve, reject) => {
+    const req = indexedDB.open(name, 3);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      db.createObjectStore("sessions", { keyPath: "id" });
+      db.createObjectStore("flows", { keyPath: "flowHash" });
+      db.createObjectStore("idempotency", { keyPath: "dedupKey" });
+      db.createObjectStore("audit_log", { keyPath: "transitionId" });
+      db.createObjectStore("steps", { keyPath: "transitionId" }).createIndex("sessionId_version", ["sessionId", "version"], { unique: true });
+      db.createObjectStore("outbox", { keyPath: "outboxId" }).createIndex("status_nextAttemptAt", ["status", "nextAttemptAt"], { unique: false });
+    };
+    req.onsuccess = () => (req.result.close(), resolve());
+    req.onerror = () => reject(req.error);
+  });
+
+  // 2. Open it with the current code (v4), and run a case.
+  const storage = new host.IndexedDbStorage(name);
+  const h = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage });
+  const flow = {
+    id: "IDB_FLOW", version: "1", status: "ACTIVE", startNode: "OPEN", startActors: ["SYSTEM"], effectiveFrom: 0, declaredFacts: {},
+    nodes: {
+      OPEN: { id: "OPEN", type: "t", tier: "T1", transitions: { NEXT: { to: "DONE", allowedActors: ["SYSTEM"] } } },
+      DONE: { id: "DONE", type: "t", tier: "T1", terminal: true },
+    },
+  };
+  const { flowHash } = await h.installFlow(flow);
+  const ev = (id, type, ts) => ({ id, type, source: "selftest", caseId: "C", timestamp: ts, idempotencyKey: id, actor: { type: "SYSTEM", id: "s" }, payload: {} });
+  await h.startSession({ sessionId: "S_IDB", event: ev("e0", "INIT", 1), flowHash, ctx: { asOf: 1 } });
+  const last = await h.advanceSession({ sessionId: "S_IDB", event: ev("e1", "NEXT", 2), ctx: { asOf: 2 } });
+
+  // 3. Issue an anchor for the final step: a one-leaf tree, signed with a key made here.
+  const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
+  const origin = "selftest.mowa.invalid/log";
+  const leaf = verify.leafBytes("S_IDB", 1, last.audit.resultHash);
+  const checkpoint = { type: "mowa.anchor-checkpoint/1", origin, treeSize: 1, rootHash: verify.toHex(await verify.leafHash(leaf)), time: Date.now() };
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, keys.privateKey, new TextEncoder().encode(verify.canon(checkpoint))));
+  const b64 = (u8) => btoa(String.fromCharCode(...u8));
+  const trust = await verify.trustedKey(origin, b64(raw));
+  const anchor = {
+    type: "mowa.anchor/1", sessionId: "S_IDB", version: 1, resultHash: last.audit.resultHash, leafIndex: 0, inclusionPath: [],
+    checkpoint, signatures: [{ keyId: trust.keyId, signature: b64(sig) }],
+  };
+  const first = await h.importAnchors([anchor]);
+  check(first.imported === 1, `import: ${JSON.stringify(first)}`);
+  const again = await h.importAnchors([anchor]);
+  check(again.imported === 0 && again.unchanged === 1, `re-import: ${JSON.stringify(again)}`);
+
+  // 4. A fresh connection reads it back; the export carries it; the browser verifier accepts it.
+  const reopened = new host.IndexedDbStorage(name);
+  check((await reopened.getAnchors("S_IDB")).length === 1, "anchor not read back through a fresh connection");
+  const bundle = await new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage: reopened }).exportVerificationBundle(["S_IDB"]);
+  check(bundle.anchors?.length === 1, "export has no anchors");
+  const report = await verify.verifyBundle(bundle, { wasm: kernel, trust: [trust], requireAnchor: "final" });
+  check(report.ok && report.anchors.verdict === "ANCHORED", `browser verify: ${JSON.stringify(report.anchors)}`);
+  indexedDB.deleteDatabase(name);
+  return "indexeddb: v3 database upgraded, anchor imported, exported and verified (ANCHORED)";
 }
 
 // Changing the hash fires hashchange, which queues the page's work; wait for both.

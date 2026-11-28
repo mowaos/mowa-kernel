@@ -17,6 +17,7 @@ import {
   ValidationError,
   WasmKernelBridge,
   type ActorRef,
+  type BundleAnchor,
   type Commit,
   type EffectExecutionResult,
   type FlowDefinition,
@@ -388,6 +389,16 @@ export class AgentHost {
 
   async exportBundle(caseIds: string[]): Promise<VerificationBundle> {
     return this.host.exportVerificationBundle(caseIds);
+  }
+
+  /** Stores issued anchors, so exported bundles carry them. For people, never for agents. */
+  async importAnchors(anchors: unknown[]): Promise<{ imported: number; unchanged: number }> {
+    return this.host.importAnchors(anchors);
+  }
+
+  /** The anchors stored for a case. */
+  async anchors(caseId: string): Promise<BundleAnchor[]> {
+    return (await this.storage.getAnchors(caseId)) ?? [];
   }
 }
 
