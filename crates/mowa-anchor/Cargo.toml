@@ -1,0 +1,32 @@
+[package]
+name = "mowa-anchor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+keywords.workspace = true
+categories.workspace = true
+description = "Anchors for MO·WA verification bundles: RFC 9162 Merkle leaves, trees, inclusion proofs and signed checkpoints"
+
+[features]
+default = []
+# Checkpoint signature checking (Ed25519, verify_strict). Off by default.
+ed25519 = ["dep:ed25519-dalek", "dep:base64"]
+
+[dependencies]
+mowa-canon.workspace = true
+serde.workspace = true
+sha2.workspace = true
+ed25519-dalek = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

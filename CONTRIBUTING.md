@@ -24,7 +24,7 @@ Run the full checks locally:
 
 ```bash
 npm test
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo fmt --all -- --check
 bash scripts/check-public.sh
 ```

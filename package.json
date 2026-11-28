@@ -9,8 +9,8 @@
     "packages/*"
   ],
   "scripts": {
-    "test:rust": "cargo test --workspace --locked",
-    "lint:rust": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "test:rust": "cargo test --workspace --locked && cargo test -p mowa-anchor --features ed25519 --locked",
+    "lint:rust": "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings",
     "fmt:rust": "cargo fmt --all -- --check",
     "test:wasm": "bash js-smoke/run.sh && node --test js-smoke/verify-wasm.mjs js-smoke/verify-spec.mjs js-smoke/verify-conformance.mjs",
     "test:host": "npm --prefix packages/host-browser test",

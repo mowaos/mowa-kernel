@@ -524,5 +524,24 @@
         ]
       }
     }
-  ]
+  ],
+  "ed25519Edge": {
+    "description": "Signature checks a verifier MUST reject whatever its Ed25519 library does: a non-canonical S (S >= L), and any small-order public key, which a verifier MUST refuse to trust. Node's WebCrypto accepts the second case.",
+    "cases": [
+      {
+        "name": "non-canonical signature: S replaced by S + L (same point, malleated encoding)",
+        "publicKey": "JQM/0Zztn3lHLmLXAWlnKcdo1k3U7vKTKIhczWdJ8Lk=",
+        "message": "{\"origin\":\"anchor-test.mowa.invalid/log-1\",\"rootHash\":\"aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28\",\"time\":1796292000000,\"treeSize\":5,\"type\":\"mowa.anchor-checkpoint/1\"}",
+        "signature": "n6umLsbEQCjl8hdG/F3FrjKIcKCU51yOi0iTPSmg61cxAmueqH9wa5ukS22w7lK+D4jOP+0IN3G5mGN9wmL+Fw==",
+        "expect": "reject"
+      },
+      {
+        "name": "small-order public key (the identity point) with R = identity, S = 0: verifies for any message in a cofactorless check",
+        "publicKey": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "message": "{\"origin\":\"anchor-test.mowa.invalid/log-1\",\"rootHash\":\"aff494b513141a16b481623c2c1638d95954e6619d50896408f512a075fd1a28\",\"time\":1796292000000,\"treeSize\":5,\"type\":\"mowa.anchor-checkpoint/1\"}",
+        "signature": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+        "expect": "reject"
+      }
+    ]
+  }
 }

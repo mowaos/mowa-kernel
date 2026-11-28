@@ -21,7 +21,7 @@ The spec vectors in `docs/vectors/` carry the version too. On a version bump, `n
 ## Steps
 
 1. **Versions.** Set the new version in `Cargo.toml`, the workspace crate pins, the root `package.json`, every `packages/*/package.json`, and their `@mowaos/*` dependencies. Update the version-dependent fields of the spec vectors (above). Add a CHANGELOG entry.
-2. **Checks.** Run `npm test`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo fmt --all -- --check` and `bash scripts/check-public.sh`. Push, and wait for CI to pass on that commit.
+2. **Checks.** Run `npm test`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo fmt --all -- --check` and `bash scripts/check-public.sh`. Push, and wait for CI to pass on that commit.
 3. **Tag.** Create a signed, annotated tag `vX.Y.Z` on that commit and push it. The Release workflow re-runs the gate, which checks the tag against the version. It then runs the full test suite and publishes the GitHub Release. Nothing is packaged by hand.
 4. **crates.io.** Publish in dependency order:
    1. `mowa-canon`

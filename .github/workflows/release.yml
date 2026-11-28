@@ -36,7 +36,7 @@ jobs:
       - name: Full test suite (builds pkg/ and pkg-web/)
         run: |
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
           npm test
 
       - name: Package release assets
