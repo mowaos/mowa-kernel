@@ -1,18 +1,52 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { trustedKey, type TrustedKey } from "./anchor.js";
+import { formatReport } from "./format.js";
 import { verifyBundle } from "./verify.js";
 
 function usage(): void {
   console.error(
     [
-      "Usage: mowa-verify <bundle.json | -> [--wasm <path>] [--json]",
+      "Usage: mowa-verify <bundle.json | -> [options]",
       "",
       "Options:",
-      "  --wasm <path>   Path to a custom mowa_wasm.js module",
-      "  --json          Print machine-readable JSON verification report",
-      "  -h, --help      Show this help message",
+      "  --trust <origin>=<key>      Trust an anchor issuer's Ed25519 key (base64) for one log; repeatable",
+      "  --trust <file>              Trust the keys listed in a file, one <origin>=<key> per line",
+      "  --require-anchor[=final]    Fail unless every session is anchored (=final: at its last step)",
+      "  --max-anchor-age <n><s|m|h|d>  With --require-anchor: fail if a session's newest anchor is older",
+      "  --wasm <path>               Path to a custom mowa_wasm.js module",
+      "  --json                      Print machine-readable JSON verification report",
+      "  -h, --help                  Show this help message",
+      "",
+      "Exit codes: 0 verified, 1 verification failed, 2 bad input.",
     ].join("\n")
   );
+}
+
+function bail(message: string): never {
+  console.error(message);
+  process.exit(2);
+}
+
+/** `<origin>=<base64 key>`; the origin ends at the first '=' (base64 keys end in one). */
+function trustEntries(value: string): [string, string][] {
+  const lines = existsSync(value)
+    ? readFileSync(value, "utf8")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith("#"))
+    : [value];
+  return lines.map((line) => {
+    const at = line.indexOf("=");
+    if (at <= 0) bail(`--trust expects <origin>=<base64 key> or a file of them, got '${line}'.`);
+    return [line.slice(0, at), line.slice(at + 1)];
+  });
+}
+
+function duration(value: string): number {
+  const m = /^(\d+)(s|m|h|d)$/.exec(value);
+  if (!m) bail(`--max-anchor-age expects a whole number and a unit (s, m, h, d), such as 30d; got '${value}'.`);
+  return Number(m[1]) * { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "s" | "m" | "h" | "d"];
 }
 
 async function main(): Promise<void> {
@@ -20,23 +54,37 @@ async function main(): Promise<void> {
   let target: string | null = null;
   let wasmPath: string | undefined;
   let jsonOut = false;
+  let requireAnchor: false | "any" | "final" = false;
+  let maxAnchorAgeMs: number | undefined;
+  const trustSpecs: [string, string][] = [];
 
   for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i];
+    const arg = args[i]!;
+    const value = (): string => {
+      const next = args[i + 1];
+      if (next === undefined) {
+        console.error(`Missing value for ${arg}.`);
+        usage();
+        process.exit(2);
+      }
+      i += 1;
+      return next;
+    };
     if (arg === "-h" || arg === "--help") {
       usage();
       process.exit(0);
     } else if (arg === "--json") {
       jsonOut = true;
     } else if (arg === "--wasm") {
-      const next = args[i + 1];
-      if (!next) {
-        console.error("Missing value for --wasm.");
-        usage();
-        process.exit(2);
-      }
-      wasmPath = next;
-      i += 1;
+      wasmPath = value();
+    } else if (arg === "--trust") {
+      trustSpecs.push(...trustEntries(value()));
+    } else if (arg === "--require-anchor" || arg === "--require-anchor=any") {
+      requireAnchor = "any";
+    } else if (arg === "--require-anchor=final") {
+      requireAnchor = "final";
+    } else if (arg === "--max-anchor-age") {
+      maxAnchorAgeMs = duration(value());
     } else if (arg.startsWith("-") && arg !== "-") {
       console.error(`Unknown option: ${arg}`);
       usage();
@@ -54,59 +102,39 @@ async function main(): Promise<void> {
     usage();
     process.exit(2);
   }
+  if (maxAnchorAgeMs !== undefined && !requireAnchor) bail("--max-anchor-age needs --require-anchor.");
+
+  const trust: TrustedKey[] = [];
+  for (const [origin, key] of trustSpecs) {
+    try {
+      trust.push(await trustedKey(origin, key));
+    } catch (err) {
+      bail(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   let raw = "";
   try {
-    raw =
-      target === "-"
-        ? readFileSync(0, "utf8")
-        : readFileSync(target, "utf8");
+    raw = target === "-" ? readFileSync(0, "utf8") : readFileSync(target, "utf8");
   } catch (err) {
-    console.error(
-      `Failed to read '${target}': ${err instanceof Error ? err.message : String(err)}`
-    );
-    process.exit(2);
+    bail(`Failed to read '${target}': ${err instanceof Error ? err.message : String(err)}`);
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    console.error(
-      `Invalid JSON in '${target}': ${err instanceof Error ? err.message : String(err)}`
-    );
-    process.exit(2);
+    bail(`Invalid JSON in '${target}': ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const report = await verifyBundle(parsed, { wasmPath });
+  const report = await verifyBundle(parsed, { wasmPath, trust, requireAnchor, maxAnchorAgeMs });
 
   if (jsonOut) {
     console.log(JSON.stringify(report, null, 2));
-  } else if (report.ok) {
-    console.log(
-      `PASS: ${report.sessionsChecked} session(s), ${report.totalStepsVerified} step(s), ${report.flowsChecked} flow(s) verified (kernel ${report.verifierKernelVersion}).`
-    );
-    for (const s of report.sessions) {
-      console.log(
-        `  - ${s.sessionId}: ${s.stepsVerified} steps (v${s.finalVersion}, resultHash ${s.finalResultHash})`
-      );
-    }
   } else {
-    console.error(
-      `FAIL: ${report.errors.length} verification error(s) found.`
-    );
-    for (const err of report.errors) {
-      const where = [
-        err.scope,
-        err.sessionId ? `session=${err.sessionId}` : null,
-        err.stepIndex !== undefined ? `step=${err.stepIndex}` : null,
-        err.flowHash ? `flow=${err.flowHash}` : null,
-        err.field ? `field=${err.field}` : null,
-      ]
-        .filter(Boolean)
-        .join(" ");
-      console.error(`  [${where}] ${err.message}`);
-    }
+    const { stdout, stderr } = formatReport(report);
+    for (const line of stdout) console.log(line);
+    for (const line of stderr) console.error(line);
   }
 
   process.exit(report.ok ? 0 : 1);

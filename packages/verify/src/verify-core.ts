@@ -1,3 +1,4 @@
+import { evaluateAnchors, type AnchorOptions } from "./anchor-report.js";
 import {
   effectIdOf,
   expectedHashes,
@@ -115,8 +116,23 @@ function checkPureJsHashes(
  */
 export async function verifyBundleWith(
   bundleInput: unknown,
-  wasm: WasmBindings
+  wasm: WasmBindings,
+  anchorOptions: AnchorOptions = {}
 ): Promise<VerifyReport> {
+  const integrity = await verifyIntegrity(bundleInput, wasm);
+  const anchors = await evaluateAnchors(isPlainObject(bundleInput) ? bundleInput : {}, anchorOptions);
+  return {
+    ...integrity,
+    ok: integrity.integrityOk && anchors.ok,
+    anchors,
+  };
+}
+
+/** Integrity only: replay and independent hashing, exactly as before anchors existed. */
+async function verifyIntegrity(
+  bundleInput: unknown,
+  wasm: WasmBindings
+): Promise<Omit<VerifyReport, "ok" | "anchors">> {
   const verifierKernelVersion = wasm.kernelVersion();
   const errors: VerificationFailure[] = [];
 
@@ -126,7 +142,7 @@ export async function verifyBundleWith(
       message: "Bundle must be a JSON object.",
     });
     return {
-      ok: false,
+      integrityOk: false,
       bundleFormat: null,
       bundleKernelVersion: null,
       verifierKernelVersion,
@@ -179,7 +195,7 @@ export async function verifyBundleWith(
 
   if (errors.length > 0) {
     return {
-      ok: false,
+      integrityOk: false,
       bundleFormat,
       bundleKernelVersion,
       verifierKernelVersion,
@@ -423,7 +439,7 @@ export async function verifyBundleWith(
   }
 
   return {
-    ok: errors.length === 0,
+    integrityOk: errors.length === 0,
     bundleFormat,
     bundleKernelVersion,
     verifierKernelVersion,

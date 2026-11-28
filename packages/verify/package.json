@@ -35,7 +35,7 @@
   "scripts": {
     "build": "tsc && node scripts/copy-wasm.mjs",
     "pretest": "npm run build",
-    "test": "node --test tests/verify.test.mjs"
+    "test": "node --test tests/verify.test.mjs tests/anchor.test.mjs"
   },
   "repository": {
     "type": "git",

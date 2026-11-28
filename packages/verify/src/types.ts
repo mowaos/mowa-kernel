@@ -56,7 +56,9 @@ export interface VerificationBundle {
   contextData?: Record<string, unknown>;
 }
 
-export interface VerifyOptions {
+import type { AnchorOptions, AnchorReport } from "./anchor-report.js";
+
+export interface VerifyOptions extends AnchorOptions {
   /**
    * The kernel to replay with, e.g. `await loadKernel()` from `@mowaos/kernel`.
    * Required in browsers. In Node, defaults to `wasmPath` or the bundled kernel.
@@ -85,7 +87,12 @@ export interface SessionVerificationResult {
 }
 
 export interface VerifyReport {
+  /** Overall verdict: integrity passed, no anchor failed, and any anchor requirement is met. */
   ok: boolean;
+  /** Integrity only (replay and independent hashing): what `ok` meant before 0.7.0. */
+  integrityOk: boolean;
+  /** Anchoring, reported separately from integrity (docs/anchoring.md, section 6). */
+  anchors: AnchorReport;
   bundleFormat: string | null;
   bundleKernelVersion: string | null;
   verifierKernelVersion: string;

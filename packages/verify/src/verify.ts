@@ -45,5 +45,5 @@ export async function verifyBundle(
   bundleInput: unknown,
   options: VerifyOptions = {}
 ): Promise<VerifyReport> {
-  return verifyBundleWith(bundleInput, options.wasm ?? loadWasmModule(options.wasmPath));
+  return verifyBundleWith(bundleInput, options.wasm ?? loadWasmModule(options.wasmPath), options);
 }

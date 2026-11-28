@@ -8,6 +8,9 @@ import { verifyBundleWith } from "./verify-core.js";
 
 export * from "./types.js";
 export * from "./spec-hash.js";
+export * from "./anchor.js";
+export * from "./anchor-report.js";
+export * from "./format.js";
 export { jsonEqual, verifyBundleWith } from "./verify-core.js";
 
 export async function verifyBundle(
@@ -19,5 +22,5 @@ export async function verifyBundle(
       "In the browser, pass the kernel: verifyBundle(bundle, { wasm: await loadKernel() }) with loadKernel from @mowaos/kernel."
     );
   }
-  return verifyBundleWith(bundleInput, options.wasm);
+  return verifyBundleWith(bundleInput, options.wasm, options);
 }
