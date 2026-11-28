@@ -4,9 +4,13 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## Unreleased
+## 0.6.0 (2026-11-28)
 
-The kernel is unchanged. New commands in `@mowaos/mcp`, and more tests.
+New commands in `@mowaos/mcp`, and more tests; decisions are unchanged. Every
+`flowHash`, `decisionHash`, `factsHash`, identifier and outbox entry is the same as in
+0.5.2. As on every release, `kernelVersion` in audit records changes (to `0.6.0`), and
+with it each `resultHash`. Bundles recorded with 0.5.2 verify with
+`npx @mowaos/verify@0.5.2`.
 
 - **`npx @mowaos/mcp try`:** a scripted first run with no setup, in about a second. An
   agent works on a case through MCP; the kernel blocks one move on a host fact and

@@ -204,8 +204,8 @@ Selected values from the `advance` commit:
 | `transitionId` | `tr_c5b6503a2a15d6660016a3fd6310fc52` |
 | `outbox[0].id` | `04b21541a7a888837f56a882c01cd45b` |
 | `dedupKey` | `f289372b7b72bd4a59aa7e85d5c96566e7b5b49c781c2a1122decbb8a4970452` |
-| `resultHash` (kernel 0.5.2) | `9b620663e6f58b1384d91d65f5c9c6043bdc990d101d213f14d84ed808c9ac04` |
-| `prevResultHash` (= start's `resultHash`) | `fb8f75691e4a1c0995c9e608f3db688896cd888284dacc1d5e047398c0cd26de` |
+| `resultHash` (kernel 0.6.0) | `633382b8bf63fbf471e92e2590f3b99c5f32bb7531367eae8d4debdda777485f` |
+| `prevResultHash` (= start's `resultHash`) | `015d975c8e151e2a2796b4fea5a3db506d37243a0e523787f4921608c2823713` |
 
 ## 8. Reproducible builds
 
