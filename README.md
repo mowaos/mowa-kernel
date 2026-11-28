@@ -38,9 +38,10 @@ bundle and check it with `npx @mowaos/verify`. Every run is a link: send it, and
 the other person's browser replays it to the same hashes. To run it locally, build the packages
 (`npm test` does), then `npm run playground`.
 
-For AI agents, `npm run demo:agent` runs [an agent through `@mowaos/mcp`](examples/ai-agent-time-travel):
-blocked by a host fact, refused when it tries to approve itself, approved by a person,
-then verified, replayed and branched from its record.
+For AI agents, `npx @mowaos/mcp try` (from 0.6.0; in this checkout, `npm run demo:agent`)
+runs [an agent through `@mowaos/mcp`](examples/ai-agent-time-travel) in about a second,
+with no setup: blocked by a host fact, refused when it tries to approve itself, approved
+by a person, then verified (PASS), and caught when one fact in its record is edited (FAIL).
 
 ## Packages
 

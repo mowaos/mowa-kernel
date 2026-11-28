@@ -8,7 +8,7 @@ declare const process: {
     on(event: "data", listener: (chunk: string) => void): void;
     on(event: "end", listener: () => void): void;
   };
-  stdout: { write(text: string): boolean };
+  stdout: { write(text: string): boolean; isTTY?: boolean };
   stderr: { write(text: string): boolean };
   exit(code?: number): never;
   exitCode: number | undefined;
@@ -35,6 +35,7 @@ declare module "node:fs" {
   export function readFileSync(path: string, encoding: "utf8"): string;
   export function writeFileSync(path: string, data: string): void;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  export function mkdtempSync(prefix: string): string;
 }
 
 declare module "node:path" {
@@ -45,6 +46,11 @@ declare module "node:path" {
 
 declare module "node:os" {
   export function homedir(): string;
+  export function tmpdir(): string;
+}
+
+declare module "node:url" {
+  export function fileURLToPath(url: string | URL): string;
 }
 
 declare module "node:crypto" {

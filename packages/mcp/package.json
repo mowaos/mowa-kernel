@@ -25,7 +25,8 @@
   ],
   "dependencies": {
     "@mowaos/host-browser": "0.5.2",
-    "@mowaos/kernel": "0.5.2"
+    "@mowaos/kernel": "0.5.2",
+    "@mowaos/verify": "0.5.2"
   },
   "scripts": {
     "build": "tsc",

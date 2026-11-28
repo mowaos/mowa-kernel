@@ -6,8 +6,21 @@ the JSON contract or a hash formula, and the entry will say so.
 
 ## Unreleased
 
-Tests only; the kernel and packages are unchanged.
+The kernel is unchanged. New commands in `@mowaos/mcp`, and more tests.
 
+- **`npx @mowaos/mcp try`:** a scripted first run with no setup, in about a second. An
+  agent works on a case through MCP; the kernel blocks one move on a host fact and
+  refuses two the agent may not make; a person approves; the record verifies (PASS), and
+  a copy with one fact edited fails at that step (FAIL). `--full` also replays and
+  branches the record. Everything goes in a temporary folder. The repository's
+  `npm run demo:agent` now runs this command.
+- **`mowa-mcp verify <bundle.json>`:** the checks of `@mowaos/verify`, which `@mowaos/mcp`
+  now depends on, with the same report and exit codes. `@mowaos/verify` stays a separate
+  package for auditors.
+- **`mowa-mcp serve --example`:** serves the flow `try` uses, so an MCP client can be
+  pointed at it with no files. It is never the default: `serve` without `--flow` or
+  `--example` still refuses to start, so an agent cannot end up on the example by
+  accident.
 - **The spec vectors also run against the native build.** `cargo test` now runs
   `docs/vectors/` through the same JSON entry points the WASM build exports
   (`crates/mowa-wasm/tests/vectors.rs`), so a host that links the Rust crates directly

@@ -2,7 +2,9 @@
 // mowa-mcp: the MCP server an AI agent talks to, and the commands a person uses to review
 // and act on the same cases. Both share one SQLite database.
 //
-//   mowa-mcp serve   --flow flow.json [--facts facts.json] [--db path]   (stdio, for the agent's MCP client)
+//   mowa-mcp try     [--full] [--slow]                                   (a scripted first run, no setup)
+//   mowa-mcp serve   --flow flow.json | --example [--facts facts.json] [--db path]   (stdio, for the agent's MCP client)
+//   mowa-mcp verify  <bundle.json> [--json]
 //   mowa-mcp cases   [--db path]
 //   mowa-mcp show    <caseId> [--db path]
 //   mowa-mcp act     <caseId> <EVENT> --as <ACTOR_TYPE> [--id name] [--payload json] [--expect hash] [--facts f]
@@ -18,12 +20,21 @@ import { dirname, join, resolve } from "node:path";
 
 import { AGENT_ACTOR_TYPE, AgentHost } from "./agent-host.js";
 import { McpServer, serveStdio } from "./server.js";
+import { EXAMPLE_FLOW, runTry } from "./try.js";
 
 const VERSION = "0.5.2";
 const USAGE = `mowa-mcp ${VERSION}: an MCP server that puts the MO·WA OS kernel in front of an AI agent.
 
+First run (no setup, about a second):
+  mowa-mcp try [--full]                  an agent is blocked, refused, approved by a person,
+                                         and the record is checked: PASS, then FAIL when edited
+
 The agent (over MCP):
   mowa-mcp serve --flow flow.json [--facts facts.json] [--db path]
+  mowa-mcp serve --example               the flow from 'try': a tool call, policy checks, a person's approval
+
+Check a record (offline, same checks as npx @mowaos/verify):
+  mowa-mcp verify <bundle.json> [--json]
 
 People (in a terminal):
   mowa-mcp cases                         list cases
@@ -31,11 +42,12 @@ People (in a terminal):
   mowa-mcp act <caseId> <EVENT> --as <ACTOR_TYPE> [--id name] [--payload json] [--expect hash]
   mowa-mcp confirm <effectId>            confirm an effect that waits for a person
   mowa-mcp reject <effectId> [--reason text]
-  mowa-mcp export <caseId>... [--out bundle.json]   then: npx @mowaos/verify bundle.json
+  mowa-mcp export <caseId>... [--out bundle.json]   then: mowa-mcp verify bundle.json
 
 Options:
   --db path      database (default ~/.mowa/mcp.db)
-  --facts path   facts the host supplies, as JSON (default ~/.mowa/facts.json, if present)
+  --facts path   facts the host supplies, as JSON (default ~/.mowa/facts.json, if present;
+                 with --example and no facts file, the example's own facts: all checks PASS)
 Keep both where the agent cannot write.`;
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string> } {
@@ -60,7 +72,7 @@ function fail(message: string, code = 2): never {
   process.exit(code);
 }
 
-async function openHost(flags: Record<string, string>, withFlow: boolean): Promise<AgentHost> {
+async function runtime() {
   // node:sqlite prints an "experimental" warning on Node 22; it is noise for users.
   const emit = process.emitWarning;
   process.emitWarning = (w: string | Error, ...rest: unknown[]) => {
@@ -69,26 +81,43 @@ async function openHost(flags: Record<string, string>, withFlow: boolean): Promi
   };
   const { DatabaseSync } = await import("node:sqlite");
   const { loadKernel } = await import("@mowaos/kernel");
+  return { DatabaseSync, kernel: await loadKernel() };
+}
 
+async function openHost(flags: Record<string, string>, withFlow: boolean): Promise<AgentHost> {
+  const { DatabaseSync, kernel } = await runtime();
   const dbPath = resolve(flags.db ?? join(homedir(), ".mowa", "mcp.db"));
   mkdirSync(dirname(dbPath), { recursive: true });
   const defaultFacts = join(homedir(), ".mowa", "facts.json");
-  const factsPath = flags.facts ? resolve(flags.facts) : existsSync(defaultFacts) ? defaultFacts : undefined;
+  let factsPath = flags.facts ? resolve(flags.facts) : existsSync(defaultFacts) ? defaultFacts : undefined;
 
   let flow;
   if (withFlow) {
-    if (!flags.flow) fail("serve needs --flow flow.json");
+    if (flags.flow && flags.example) fail("use --flow or --example, not both");
+    if (!flags.flow && !flags.example) fail("serve needs --flow flow.json (or --example for the example flow)");
+    const flowPath = flags.example ? EXAMPLE_FLOW : resolve(flags.flow);
+    if (flags.example && !factsPath) factsPath = join(dirname(EXAMPLE_FLOW), "facts.json");
     try {
-      flow = JSON.parse(readFileSync(resolve(flags.flow), "utf8"));
+      flow = JSON.parse(readFileSync(flowPath, "utf8"));
     } catch (err) {
-      fail(`cannot read flow ${flags.flow}: ${(err as Error).message}`);
+      fail(`cannot read flow ${flowPath}: ${(err as Error).message}`);
     }
+    if (flags.example) process.stderr.write(`mowa-mcp: example flow ${flowPath}, facts ${factsPath}\n`);
   }
   try {
-    return await AgentHost.open({ db: new DatabaseSync(dbPath), kernel: await loadKernel(), flow, factsPath });
+    return await AgentHost.open({ db: new DatabaseSync(dbPath), kernel, flow, factsPath });
   } catch (err) {
     fail((err as Error).message);
   }
+}
+
+function readStdin(): Promise<string> {
+  return new Promise((done) => {
+    let text = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (chunk) => (text += chunk));
+    process.stdin.on("end", () => done(text));
+  });
 }
 
 function print(value: unknown): void {
@@ -100,6 +129,46 @@ async function main(): Promise<void> {
   const [command, ...rest] = positional;
 
   switch (command) {
+    case "try": {
+      const { DatabaseSync, kernel } = await runtime();
+      process.exitCode = await runTry({ db: DatabaseSync, kernel, version: VERSION, full: flags.full === "true", slow: flags.slow === "true" });
+      return;
+    }
+    case "verify": {
+      const target = rest[0] ?? fail("verify needs a bundle file (or - for stdin)");
+      let bundle: unknown;
+      try {
+        bundle = JSON.parse(target === "-" ? await readStdin() : readFileSync(resolve(target), "utf8"));
+      } catch (err) {
+        fail(`cannot read bundle ${target}: ${(err as Error).message}`);
+      }
+      const { verifyBundle } = await import("@mowaos/verify");
+      const report = await verifyBundle(bundle);
+      if (flags.json === "true") print(report);
+      else if (report.ok) {
+        print(
+          `PASS: ${report.sessionsChecked} session(s), ${report.totalStepsVerified} step(s), ${report.flowsChecked} flow(s) verified (kernel ${report.verifierKernelVersion}).`
+        );
+        for (const s of report.sessions) print(`  - ${s.sessionId}: ${s.stepsVerified} steps (v${s.finalVersion}, resultHash ${s.finalResultHash})`);
+      } else {
+        // Same streams as mowa-verify: PASS on stdout, FAIL on stderr.
+        const lines = [`FAIL: ${report.errors.length} verification error(s) found.`];
+        for (const e of report.errors) {
+          const where = [
+            e.scope,
+            e.sessionId ? `session=${e.sessionId}` : null,
+            e.stepIndex !== undefined ? `step=${e.stepIndex}` : null,
+            e.field ? `field=${e.field}` : null,
+          ]
+            .filter(Boolean)
+            .join(" ");
+          lines.push(`  [${where}] ${e.message}`);
+        }
+        process.stderr.write(lines.join("\n") + "\n");
+      }
+      process.exitCode = report.ok ? 0 : 1;
+      return;
+    }
     case "serve": {
       const host = await openHost(flags, true);
       process.stderr.write(`mowa-mcp ${VERSION}: serving on stdio (kernel ${host.kernelVersion()})\n`);

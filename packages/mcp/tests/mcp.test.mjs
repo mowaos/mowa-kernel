@@ -293,3 +293,67 @@ describe("storage", () => {
     assert.equal((await a.storage.getSteps(caseId)).length, 2, "one start, one proposal: the case never forks");
   });
 });
+
+describe("first run: try, verify, serve --example", () => {
+  const exec = (script, args) => {
+    try {
+      const stdout = execFileSync(process.execPath, [script, ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, NO_COLOR: "1" },
+      });
+      return { code: 0, stdout, stderr: "" };
+    } catch (err) {
+      return { code: err.status, stdout: err.stdout, stderr: err.stderr };
+    }
+  };
+  const run = (args) => exec(cli, args);
+
+  it("try runs the whole loop with no setup, and its bundles verify PASS and FAIL", () => {
+    const r = run(["try", "--full"]);
+    assert.equal(r.code, 0, r.stderr);
+    for (const line of [
+      "blocked: the host's budget check says FAIL",
+      "refused UNAUTHORIZED: only a person may dismiss",
+      "refused UNAUTHORIZED: an agent can propose, never approve",
+      "PASS: 5 steps replayed",
+      "FAIL at step 1",
+      "rewind to step 1 and replay it",
+    ]) {
+      assert.ok(r.stdout.includes(line), `missing: ${line}\n${r.stdout}`);
+    }
+    const bundle = r.stdout.match(/verify (\S+bundle\.json)/)[1];
+    const edited = r.stdout.match(/verify (\S+bundle-edited\.json)/)[1];
+
+    const ok = run(["verify", bundle]);
+    assert.equal(ok.code, 0);
+    assert.match(ok.stdout, /^PASS: 1 session\(s\), 5 step\(s\), 1 flow\(s\) verified/);
+    const bad = run(["verify", edited]);
+    assert.equal(bad.code, 1);
+    assert.match(bad.stderr, /^FAIL: \d+ verification error\(s\) found\./);
+    assert.match(bad.stderr, /step=1/);
+    // Same verdict as the standalone verifier.
+    const standalone = resolve(here, "../../verify/dist/cli.js");
+    assert.equal(exec(standalone, [bundle]).code, 0);
+    const alone = exec(standalone, [edited]);
+    assert.equal(alone.code, 1);
+    assert.equal(alone.stderr, bad.stderr, "same report as npx @mowaos/verify");
+  });
+
+  it("verify refuses a missing file with exit code 2", () => {
+    const r = run(["verify", join(tmpdir(), "no-such-bundle.json")]);
+    assert.equal(r.code, 2);
+    assert.match(r.stderr, /cannot read bundle/);
+  });
+
+  it("serve --example serves the example flow; --example and --flow together are refused", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mowa-mcp-"));
+    const server = startServer(["--example", "--db", join(dir, "e.db")]);
+    const started = await server.call("mowa_start_case");
+    assert.equal(started.structuredContent.case.workflow.startsWith("example.agent-tool-guardrail"), true);
+    await server.close();
+    const both = run(["serve", "--example", "--flow", flowPath]);
+    assert.equal(both.code, 2);
+    assert.match(both.stderr, /--flow or --example, not both/);
+  });
+});

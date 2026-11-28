@@ -7,9 +7,30 @@ Your agent (in any MCP client: a coding assistant, a desktop app, your own agent
 in a workflow you define. It can propose moves. It cannot approve them, confirm their
 effects, supply the facts they depend on, or pick who it is. Every step is recorded
 with SHA-256 hashes, and the record can be checked offline with
-`npx @mowaos/verify`.
+`npx @mowaos/mcp verify` or the standalone `npx @mowaos/verify`.
 
-## Quick start
+## Try it (from 0.6.0)
+
+```bash
+npx @mowaos/mcp try
+```
+
+No setup, about a second (Node 22.13 or later). A scripted agent works on a case through
+MCP. The kernel blocks one move on a policy fact, refuses two the agent may not make, and
+a person approves the call. The record is then checked offline: PASS as written, FAIL at
+step 1 once one fact in a copy is edited. `--full` also replays and branches the record.
+Everything goes in a temporary folder.
+
+To put your own agent on the same flow, add this to your MCP client:
+
+```json
+{ "mcpServers": { "mowa": { "command": "npx", "args": ["-y", "@mowaos/mcp", "serve", "--example"] } } }
+```
+
+`--example` uses the bundled flow, and its facts (all checks PASS) unless
+`~/.mowa/facts.json` or `--facts` is given.
+
+## Quick start with your own flow
 
 1. **Write a flow:** the states, the moves, who may make each one, and which facts they
    depend on. [`examples/tool-guardrail.flow.json`](examples/tool-guardrail.flow.json) is
@@ -39,8 +60,11 @@ with SHA-256 hashes, and the record can be checked offline with
    npx @mowaos/mcp act case-1a2b3c4d5e6f APPROVE_CALL --as HUMAN
    npx @mowaos/mcp confirm <effectId>          # prints a receipt
    npx @mowaos/mcp export case-1a2b3c4d5e6f --out bundle.json
-   npx @mowaos/verify bundle.json
+   npx @mowaos/mcp verify bundle.json           # PASS or FAIL first, details below it
    ```
+
+   `mowa-mcp verify` runs the same checks as `npx @mowaos/verify`, which stays a
+   separate package for auditors who don't need the server.
 
 **Keep the flow, the facts file and the database (`~/.mowa/mcp.db` by default) where
 the agent cannot write.** A coding agent can edit files in its working folder. If it
@@ -95,7 +119,7 @@ These are the host contract's rules for AI agents
 ## Storage
 
 SQLite, through Node's built-in `node:sqlite` (Node 22.13 or later; no npm
-dependencies). The server and the review commands can run at the same time: each
+dependencies outside `@mowaos`). The server and the review commands can run at the same time: each
 commit is one transaction that checks the case version, so two writers can never fork
 a case.
 
