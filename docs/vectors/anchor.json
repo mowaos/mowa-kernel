@@ -1,5 +1,5 @@
 {
-  "description": "Anchoring test vectors (docs/anchoring.md). DRAFT for review. Leaves are canonical JSON (hashing-spec.md) hashed per RFC 9162 section 2.1; checkpoints are canonical JSON signed with Ed25519. The key below is TEST ONLY: its seed is published here, so anyone can sign with it.",
+  "description": "Anchoring test vectors (docs/anchoring.md), since 0.7.0. Leaves are canonical JSON (hashing-spec.md) hashed per RFC 9162 section 2.1; checkpoints are canonical JSON signed with Ed25519. The key below is TEST ONLY: its seed is published here, so anyone can sign with it.",
   "rfc6962CrossCheck": {
     "description": "RFC 6962 reference test data: tree roots for the first n leaves (raw bytes, hex). An implementation of section 2 of docs/anchoring.md must reproduce them before it is trusted with MO·WA leaves.",
     "leaves": [

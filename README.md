@@ -52,9 +52,10 @@ by a person, then verified (PASS), and caught when one fact in its record is edi
 | [`mowa-flow`](crates/mowa-flow) | Flow definitions, the guard language, and the validator |
 | [`mowa-core`](crates/mowa-core) | The pure `start` and `advance` reducers |
 | [`mowa-wasm`](crates/mowa-wasm) | WebAssembly boundary: JSON string in, JSON string out |
+| [`mowa-anchor`](crates/mowa-anchor) | Anchors for verification bundles: RFC 9162 Merkle proofs and signed checkpoints (separate from the kernel; Ed25519 checks behind a feature) |
 | [`@mowaos/kernel`](packages/kernel) | The kernel as one npm package for Node and browsers; no Rust or `wasm-bindgen` needed |
 | [`@mowaos/host-browser`](packages/host-browser) | Browser host: IndexedDB storage, Web Locks, outbox with human confirmation |
-| [`@mowaos/verify`](packages/verify) | Offline verifier for exported decision histories: `npx @mowaos/verify bundle.json` |
+| [`@mowaos/verify`](packages/verify) | Offline verifier for exported decision histories, and their anchors: `npx @mowaos/verify bundle.json` |
 | [`@mowaos/mcp`](packages/mcp) | MCP server for AI agents: the agent proposes, the flow decides, a person approves (2026-07-28 and earlier clients) |
 
 ## Quick start
@@ -133,6 +134,7 @@ dead ends, undeclared facts and unknown targets are rejected.
 | [Kernel specification](docs/kernel-spec.md) | What `start` and `advance` do, step by step, and every error |
 | [Hashing specification](docs/hashing-spec.md) | Canonical JSON, every hash and identifier, the audit chain, how to verify |
 | [Host contract](docs/host-contract.md) | What a host must do: the WASM interface, atomic commits, duplicates, effects, what to keep for verification |
+| [Anchoring](docs/anchoring.md) | Proving a bundle complete up to a point in time: leaves, the Merkle tree, signed checkpoints, how verifiers check them, and what an anchor does not prove |
 | [Benchmarks](docs/benchmarks.md) | How fast a decision is in native Rust, Node and Chrome, how it was measured, and how to run it yourself |
 | [Conformance cases](docs/vectors) | Inputs and expected results for each rule, run in CI against the kernel and an independent JavaScript implementation of the hashing rules |
 

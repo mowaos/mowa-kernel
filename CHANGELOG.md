@@ -4,6 +4,46 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+Anchors: proof that a bundle is complete up to a point in time
+([docs/anchoring.md](docs/anchoring.md)). The kernel crates and every hash formula are
+unchanged; anchors sit outside every hash, and the bundle format stays
+`mowa.verification-bundle/1`.
+
+- **New crate `mowa-anchor`:** leaves, the RFC 9162 Merkle tree, inclusion proofs and
+  signed checkpoints. Pure: no clock, no I/O, no signing. Ed25519 checks
+  (`verify_strict`, small-order keys refused) are behind the `ed25519` feature, off by
+  default. The kernel crates don't depend on it.
+- **`@mowaos/verify` checks anchors,** with a separate verdict: `ANCHORED`,
+  `NOT ANCHORED`, `NOT CHECKED` or `ANCHOR FAIL`. New options: `--trust
+  <origin>=<key>` (or a file of them; no key is built in), `--require-anchor[=final]` and
+  `--max-anchor-age`. Ed25519 inputs that some runtimes accept (non-canonical
+  signatures, small-order keys) are rejected before WebCrypto is asked. Anchors signed by
+  no trusted key are listed and ignored.
+- **Report change in `@mowaos/verify`:** `report.ok` is now the overall verdict
+  (integrity, no failed anchor, any anchor requirement met). The new
+  `report.integrityOk` holds what `ok` meant before. For a bundle without anchors,
+  checked without anchor options, `ok` is unchanged. `formatReport` returns the CLI's
+  text.
+- **Hosts store and export anchors.** `MowaBrowserHost.importAnchors`, and the optional
+  `saveAnchor` and `getAnchors` methods on `MowaStorage` (storage without them exports no
+  anchors). `IndexedDbStorage` moves to schema version 4 (an `anchors` store); existing
+  databases upgrade on first open. `SqliteStorage` adds an `anchors` table.
+  `exportVerificationBundle` adds `anchors` only when there are any.
+- **`mowa-mcp anchors import` and `anchors list`,** for people; no agent tool touches
+  anchors. `mowa-mcp verify` takes the anchor options and prints the same report as
+  `mowa-verify`, which also adds the `flow=` field its error lines lacked.
+- **Fixed:** `mowa-mcp` no longer prints an EPIPE stack trace when its reader closes
+  early (`mowa-mcp … | head`).
+- **Tests:** `docs/vectors/anchor.json` (the RFC 6962 reference roots, a test-only key,
+  five anchors, eleven negative cases, two Ed25519 edge cases), run against both
+  implementations; an anchors case in the shared host suite; and `IndexedDbStorage` in
+  headless Chrome for the first time, through the playground's self-test.
+- **Repository:** CI lints with `--all-features` and tests `mowa-anchor` with and
+  without `ed25519`. The public gate also scans new, untracked files for secrets and
+  private terms.
+
 ## 0.6.0 (2026-11-28)
 
 New commands in `@mowaos/mcp`, and more tests; decisions are unchanged. Every

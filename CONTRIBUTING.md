@@ -34,6 +34,10 @@ bash scripts/check-public.sh
 - **Hash or identifier formulas, or the JSON contract.** Any change here is breaking.
   Update [docs/hashing-spec.md](docs/hashing-spec.md) and the test vectors in the same
   pull request, and say so in the description.
+- **The anchor format.** Leaves, the tree, checkpoints and the verification order are
+  implemented twice, in `crates/mowa-anchor` and in `@mowaos/verify`, and both run
+  [docs/vectors/anchor.json](docs/vectors/anchor.json). Change
+  [docs/anchoring.md](docs/anchoring.md), the vectors and both implementations together.
 - **Determinism.** No wall-clock time, randomness, floats or hash maps in the kernel
   crates; the lint rules enforce this.
 - **Caching flows.** `flowHash` leaves out the lifecycle fields (`status`,

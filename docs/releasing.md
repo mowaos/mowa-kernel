@@ -7,7 +7,7 @@ How a version of the kernel and its packages is released. Maintainers follow it 
 | Where | What |
 |---|---|
 | GitHub Release | Built by `.github/workflows/release.yml` from a `v*` tag: the source archive, the WASM builds for web and Node, the `.wasm` file, and `SHA256SUMS` |
-| crates.io | `mowa-canon`, `mowa-flow`, `mowa-core`, `mowa-wasm`, `mowa-kernel` |
+| crates.io | `mowa-canon`, `mowa-anchor`, `mowa-flow`, `mowa-core`, `mowa-wasm`, `mowa-kernel` |
 | npm | `@mowaos/kernel`, `@mowaos/host-browser`, `@mowaos/verify`, `@mowaos/mcp` |
 
 All crates and npm packages share one version. Crates pin each other exactly (`=X.Y.Z`), and npm packages pin `@mowaos/*` dependencies exactly. `scripts/check-public.sh` enforces this.
@@ -25,13 +25,14 @@ The spec vectors in `docs/vectors/` carry the version too. On a version bump, `n
 3. **Tag.** Create a signed, annotated tag `vX.Y.Z` on that commit and push it. The Release workflow re-runs the gate, which checks the tag against the version. It then runs the full test suite and publishes the GitHub Release. Nothing is packaged by hand.
 4. **crates.io.** Publish in dependency order:
    1. `mowa-canon`
-   2. `mowa-flow`
-   3. `mowa-core`
-   4. `mowa-wasm`
-   5. `mowa-kernel`
+   2. `mowa-anchor` (depends only on `mowa-canon`)
+   3. `mowa-flow`
+   4. `mowa-core`
+   5. `mowa-wasm`
+   6. `mowa-kernel`
 
-   Use `cargo publish --locked -p <crate>`. Only the first can be dry-run before the others exist.
-5. **npm.** In each package folder, run `npm test`, which builds the package first. Then run `npm publish --access public`. Publishing does not build anything itself, so publish only what the tests just built. Order: `@mowaos/kernel`, `@mowaos/host-browser`, `@mowaos/verify`, `@mowaos/mcp`. A version can never be published twice. If one is wrong, release a new version.
+   Use `cargo publish --locked -p <crate>`. Only `mowa-canon` can be dry-run before the others exist, and `mowa-anchor` once `mowa-canon` is published.
+5. **npm.** In each package folder, run `npm test`, which builds the package first. Then run `npm publish --access public`. Publishing does not build anything itself, so publish only what the tests just built. Order: `@mowaos/kernel`, `@mowaos/host-browser`, `@mowaos/verify`, `@mowaos/mcp`. `@mowaos/mcp` pins `@mowaos/verify` exactly, so `verify` must be live first. A version can never be published twice. If one is wrong, release a new version.
 6. **Verify from the registries, not from the local tree:**
    - crates.io and npm both report `X.Y.Z` for every package.
    - The `.wasm` in the npm tarballs, in `SHA256SUMS` and in a local build have the same SHA-256. The build is reproducible, and CI checks this.

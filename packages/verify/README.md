@@ -13,7 +13,35 @@ A PASS proves that every recorded decision follows from its recorded inputs, and
 
 - **Same kernel version.** Replay needs the kernel version the bundle was recorded with. A bundle from another version fails with a `kernelVersion` error; use the matching `@mowaos/verify` release, or pass `--wasm`. For example, a bundle with `"kernelVersion": "0.5.0"` verifies with `npx @mowaos/verify@0.5.0 bundle.json`.
 - **Lifecycle changes are fine.** `status`, `effectiveFrom` and `effectiveTo` are not part of `flowHash`, so a flow deprecated after its sessions ran still verifies.
-- **Completeness needs an anchor.** A bundle is self-contained. Someone holding it can drop its latest steps, or build a whole new history from scratch, and it will still verify. To prove a bundle is complete and original, compare its final `resultHash` with a copy held elsewhere, such as a timestamp, a signed receipt or the counterparty's record.
+- **Completeness needs an anchor.** A bundle is self-contained. Someone holding it can drop its latest steps, or build a whole new history from scratch, and it will still verify. To prove a bundle is complete and original, check an anchor (below), or compare its final `resultHash` with a copy held elsewhere, such as a signed receipt or the counterparty's record.
+
+## Anchors (since 0.7.0)
+
+An anchor proves that an issuer was shown a session's history up to one step, no later than a given time ([docs/anchoring.md](https://github.com/mowaos/mowa-kernel/blob/main/docs/anchoring.md)). A bundle that was cut short below an anchor, or rebuilt, fails it. Anchoring is reported **separately** from integrity:
+
+```
+PASS: 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.7.0).
+  - case-alpha: 7 steps (v6, resultHash …)
+ANCHORED
+  - case-alpha: complete up to step 4, as of 2026-12-03T10:00:00Z (example.org/log-1); steps 5–6 not anchored yet
+```
+
+```bash
+# Trust an issuer's Ed25519 key for one log (repeatable), or a file of <origin>=<key> lines
+npx @mowaos/verify bundle.json --trust example.org/log-1=<base64 public key>
+npx @mowaos/verify bundle.json --trust trusted-keys.txt
+
+# Fail unless every session is anchored; =final: anchored at its last step
+npx @mowaos/verify bundle.json --trust trusted-keys.txt --require-anchor=final
+
+# ... and the newest anchor is at most 7 days old
+npx @mowaos/verify bundle.json --trust trusted-keys.txt --require-anchor --max-anchor-age 7d
+```
+
+- **No key is built in.** Only the keys you pass with `--trust` are trusted; a key carried in the bundle never is. Small-order and non-canonical keys are refused.
+- **An anchor can be removed** from a bundle, which then is simply not anchored. Anchoring protects you only when you require it (`--require-anchor`).
+- Anchors not signed by a key you trust are listed and ignored. Without `--trust`, anchors are reported as `NOT CHECKED`.
+- It proves completeness up to the anchored step. It does not prove that the facts were true.
 
 ## CLI Usage
 
@@ -33,8 +61,8 @@ npx @mowaos/verify bundle.json --wasm ./path/to/mowa_wasm.js
 
 ### Exit Codes
 
-- `0` — All flows, sessions, steps, chain links, and hashes verified.
-- `1` — Verification failed (reports exact `sessionId`, step `version`, and mismatch).
+- `0` — All flows, sessions, steps, chain links, and hashes verified, no anchor failed, and any anchor requirement is met.
+- `1` — Verification failed (reports exact `sessionId`, step `version`, and mismatch), an anchor failed, or a required anchor is missing.
 - `2` — Invalid CLI arguments, unreadable file, or malformed bundle JSON.
 
 ## Programmatic Usage
@@ -46,7 +74,19 @@ const report = await verifyBundle(bundle);
 if (!report.ok) {
   console.error(report.errors);
 }
+
+// With anchors: trust a key for one log, require an anchor at each session's last step.
+import { trustedKey } from "@mowaos/verify";
+const anchored = await verifyBundle(bundle, {
+  trust: [await trustedKey("example.org/log-1", "<base64 public key>")],
+  requireAnchor: "final",
+});
+anchored.integrityOk;      // replay and hashes, what `ok` meant before 0.7.0
+anchored.anchors.verdict;  // "ANCHORED" | "NOT_ANCHORED" | "NOT_CHECKED" | "ANCHOR_FAIL"
+anchored.ok;               // both, and the requirement
 ```
+
+`report.ok` is the overall answer. For a bundle without anchors, checked without anchor options, it means exactly what it did before 0.7.0. `formatReport(report)` returns the CLI's text lines.
 
 ### In the browser
 

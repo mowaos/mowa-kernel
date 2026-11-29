@@ -70,6 +70,26 @@ To put your own agent on the same flow, add this to your MCP client:
 the agent cannot write.** A coding agent can edit files in its working folder. If it
 could edit its own facts, the checks that depend on them would mean nothing.
 
+## Anchors (since 0.7.0)
+
+An anchor from an issuer proves a case's record existed, unchanged, up to one step, no
+later than a given time ([docs/anchoring.md](../../docs/anchoring.md)). Store the anchors
+you receive, and exports carry them:
+
+```bash
+npx @mowaos/mcp anchors import anchors.json --trust example.org/log-1=<base64 key>
+npx @mowaos/mcp anchors list case-1a2b3c4d5e6f
+npx @mowaos/mcp export case-1a2b3c4d5e6f --out bundle.json
+npx @mowaos/mcp verify bundle.json --trust example.org/log-1=<base64 key> --require-anchor=final
+```
+
+`anchors import` takes a JSON array of anchors, or a bundle with an `anchors` block. It
+checks each anchor before storing any: its session and step exist with the same
+`resultHash`, its inclusion path leads to the signed root, and with `--trust`, its
+signature is valid. `verify` takes the same anchor options as `npx @mowaos/verify`
+(`--trust`, `--require-anchor[=final]`, `--max-anchor-age`) and prints the same report.
+Agents never see anchors: there is no anchor tool.
+
 ## What the agent sees
 
 | Tool | What it does |

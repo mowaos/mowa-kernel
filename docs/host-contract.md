@@ -194,11 +194,15 @@ order (0, 1, 2, …), and every session's history must be complete from version 
 A verifier checks each step with the open kernel of the recorded version: recompute
 `resultHash`, check the chain, then run the step and compare the commit.
 
-**Anchors (draft, [anchoring.md](anchoring.md)).** A bundle MAY carry an `anchors` array.
-Each anchor proves that an issuer was shown a session's history up to one version, no
-later than a given time, so a bundle that has been cut short or rebuilt fails. The array
-is outside every hash, and the format stays `mowa.verification-bundle/1`. A host that
-holds anchors for an exported session SHOULD include them. Verifiers report anchors
+**Anchors (since 0.7.0, [anchoring.md](anchoring.md)).** A bundle MAY carry an `anchors`
+array. Each anchor proves that an issuer was shown a session's history up to one version,
+no later than a given time, so a bundle that has been cut short or rebuilt fails. The
+array is outside every hash, and the format stays `mowa.verification-bundle/1`. A host
+that holds anchors for an exported session SHOULD include them, and SHOULD leave the
+field out when it has none. Before storing an anchor, a host SHOULD check that its
+session and step exist with the same `resultHash` (`importAnchors` does). Storage
+adapters MAY support anchors with the optional `saveAnchor` and `getAnchors` methods of
+`MowaStorage`; adapters without them export no anchors. Verifiers report anchors
 separately from integrity, and require them only when asked (`--require-anchor`). The browser
 host produces this format (`exportVerificationBundle`, section 8). The format is
 version 1 and may still change before 1.0; a standalone verification tool will follow.
@@ -282,9 +286,11 @@ The host's behaviour is tested by one shared suite,
 `packages/host-browser/tests/host-suite.mjs`: atomic commit, refusal of a commit decided
 on a stale session version, serialised concurrent calls, duplicate requests and key
 reuse, guard fallback, outbox states and confirmation, unhandled effect kinds, flow
-handle reloading, step records, and replaying an exported bundle to identical commits.
-It runs on every storage adapter in this repository: `MemoryStorage`
+handle reloading, step records, replaying an exported bundle to identical commits, and
+importing and exporting anchors. It runs on every storage adapter in this repository: `MemoryStorage`
 (`host-browser`) and `SqliteStorage` (`@mowaos/mcp`, which also tests rollback of a
-commit that fails part-way and reopening a database). A new storage adapter SHOULD pass
+commit that fails part-way and reopening a database). `IndexedDbStorage` is tested in
+headless Chrome by the playground's self-test, including the upgrade of a version 3
+database to version 4 (the `anchors` store). A new storage adapter SHOULD pass
 the suite unchanged. A host built some other way SHOULD pass equivalent tests, and MUST
 produce commits that verify under hashing-spec.md, section 6.

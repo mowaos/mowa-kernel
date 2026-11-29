@@ -1,7 +1,7 @@
 # Anchoring
 
-> **Draft for review.** Nothing here is implemented yet. The format may change before it
-> ships.
+Since 0.7.0. The format is version 1 and may still change before 1.0. Open items are in
+section 9.
 
 A verification bundle proves that its steps are consistent. Every step replays on the
 kernel to the recorded commit, and every hash and chain link checks out
@@ -101,6 +101,14 @@ The issuer signs one checkpoint per tree:
   (RFC 8032), base64-encoded.
 - `keyId` is the lowercase hex SHA-256 of the raw 32-byte public key.
 
+**Ed25519, strictly.** A verifier MUST reject a signature whose `S` is not less than the
+group order L, or whose `R` is not a canonical point encoding or is of small order. A
+verifier MUST refuse to trust a public key that is not a canonical point encoding or is
+of small order. These checks MUST NOT be left to the Ed25519 library. Libraries differ:
+Node's WebCrypto, for one, accepts an all-zero signature from the small-order identity
+key, for any message. [`vectors/anchor.json`](vectors/anchor.json) has both cases
+(section 8).
+
 A checkpoint MAY carry more than one signature: the issuer's, and later the
 co-signatures of witnesses (section 9).
 
@@ -139,9 +147,12 @@ section 6.1):
 
 ## 6. How to verify anchors
 
-A verifier checks integrity first, exactly as today (hashing-spec.md, section 6). Then,
-for each anchor, **in this order**, stopping at the first failure:
+A verifier checks integrity first, exactly as before anchors existed (hashing-spec.md,
+section 6). Then, for each anchor, **in this order**, stopping at the first failure:
 
+0. **Shape.** The anchor and its checkpoint have the fields of sections 4 and 5, with the
+   right `type`, lowercase hex hashes, and safe non-negative integers. If not:
+   `ANCHOR_MALFORMED`.
 1. **Trusted checkpoint.** At least one entry in `signatures` has a `keyId` the verifier
    trusts for `checkpoint.origin`. If none does: `NO_TRUSTED_SIGNATURE`. Every signature
    by a trusted key MUST verify over the checkpoint's canonical JSON. If one doesn't:
@@ -154,53 +165,78 @@ for each anchor, **in this order**, stopping at the first failure:
    `commit.audit.resultHash` equals the anchor's `resultHash`. If not:
    `ANCHOR_MISMATCH`. The bundle's history differs from the one the issuer was shown.
 
+**Anchors without a trusted signature are ignored, not failed.** An anchor that stops at
+`NO_TRUSTED_SIGNATURE` is listed as `UNTRUSTED` and counts for nothing. Failing the
+bundle instead would let anyone break a valid bundle by adding one bogus anchor. Every
+other failure (`ANCHOR_MALFORMED`, `SIGNATURE_INVALID`, `INCLUSION_PROOF_INVALID`,
+`ANCHOR_MISMATCH`) fails the anchoring verdict: an anchor that claims a trusted issuer,
+or claims to describe this bundle, and is wrong.
+
 **Verdicts.** Integrity and anchoring are reported separately, never merged into one
 PASS:
 
 ```
-PASS     integrity: 7 steps replayed, every hash recomputed
-ANCHORED case-alpha complete up to step 5, as of 2026-12-03T10:00:00Z (anchor-test.mowa.invalid/log-1, key b35eec40…)
-         steps 6–7 are not anchored yet
+PASS: 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.7.0).
+  - case-alpha: 7 steps (v6, resultHash …)
+ANCHORED
+  - case-alpha: complete up to step 4, as of 2026-12-03T10:00:00Z (anchor-test.mowa.invalid/log-1); steps 5–6 not anchored yet
 ```
 
 | Anchor verdict | Meaning | Exit code |
 | --- | --- | --- |
-| `ANCHORED` | Every anchor passed steps 1–3 | 0 |
+| `ANCHORED` | At least one anchor passed steps 0–3, and none failed | 0, or 1 if a requirement below is not met |
 | `NOT ANCHORED` | The bundle has no anchors | 0, or 1 with `--require-anchor` |
-| `NOT CHECKED` | Anchors present, but no `--trust` key given | 0, or 1 with `--require-anchor` |
-| `ANCHOR FAIL` | An anchor failed step 1, 2 or 3 | 1 |
+| `NOT CHECKED` | Anchors are present, but no `--trust` key was given, or none of them is signed by a trusted key | 0, or 1 with `--require-anchor` |
+| `ANCHOR FAIL` | An anchor failed step 0, 1 (`SIGNATURE_INVALID`), 2 or 3 | 1 |
 
-An integrity failure exits 1 whatever the anchors say.
+An integrity failure exits 1 whatever the anchors say. Bad options exit 2.
 
-**Options:**
+**Options** (`mowa-verify` and `mowa-mcp verify`):
 
 - `--trust <origin>=<base64 public key>` (repeatable), or `--trust <file>` with one such
-  line per key. There is no built-in key: a verifier trusts exactly the keys it is given.
-- `--require-anchor`: every session must have an `ANCHORED` anchor, or the run exits 1.
+  entry per line (blank lines and lines starting with `#` are skipped). The origin ends at
+  the first `=`. There is no built-in key: a verifier trusts exactly the keys it is given.
+- `--require-anchor`: every session must have a valid, trusted anchor, or the run exits 1.
 - `--require-anchor=final`: as above, and each session's newest anchor must be at its
   final version, which proves the whole bundle complete as of that anchor's time.
-- `--max-anchor-age <duration>`: with `--require-anchor`, a session's newest anchor must
-  be no older than this, by checkpoint `time` against the verifier's clock. This is the
-  only check that reads a clock, and it is never part of replay.
+- `--max-anchor-age <n><s|m|h|d>`: with `--require-anchor`, a session's newest anchor must
+  be no older than this, by checkpoint `time` against the verifier's clock. An anchor
+  dated more than 5 minutes ahead of that clock also fails: a checkpoint from the future
+  cannot show freshness. This is the only check that reads a clock, and it is never part
+  of replay.
 
-The JSON report (`--json`) gains an `anchors` section with each anchor's result and each
-session's highest anchored version.
+The JSON report (`--json`, or the library's return value) keeps every earlier field.
+`integrityOk` holds what `ok` meant before 0.7.0, and `anchors` holds the verdict, each
+anchor's result and each session's highest anchored version. `ok` is now the overall
+answer: integrity passed, no anchor failed, and any requirement is met. For a bundle
+without anchors, checked without options, `ok` is unchanged.
 
 ## 7. Who does what
 
 | Part | Where | Licence |
 | --- | --- | --- |
-| Leaf, tree, inclusion paths, checkpoint bytes: pure code, no clock, no I/O | A new crate (working name `mowa-anchor`), not part of the kernel crates | Apache-2.0 |
-| The same checks, written separately in JavaScript, plus WebCrypto Ed25519 | `@mowaos/verify`, with no new dependencies | Apache-2.0 |
-| Test vectors | [`vectors/anchor.json`](vectors/anchor.json), run against both | Apache-2.0 |
+| Leaf, tree, inclusion paths, checkpoint bytes, anchor checks: pure code, no clock, no I/O, no signing. Signature checks behind the `ed25519` feature, off by default | The crate [`mowa-anchor`](../crates/mowa-anchor), not part of the kernel crates | Apache-2.0 |
+| The same checks, written separately in JavaScript: WebCrypto for SHA-256 and Ed25519, with the strict rules of section 4 checked in plain arithmetic first | `@mowaos/verify`, with no new dependencies | Apache-2.0 |
+| Storing anchors, and carrying them in exported bundles | `@mowaos/host-browser` (`importAnchors`, optional `saveAnchor`/`getAnchors` on `MowaStorage`) and `@mowaos/mcp` (`mowa-mcp anchors import`, `anchors list`) | Apache-2.0 |
+| Test vectors | [`vectors/anchor.json`](vectors/anchor.json), run against both implementations | Apache-2.0 |
 | Issuing: batching, signing, key custody and rotation, the append-only log, refusing a second history | An issuing service, not part of this repository | — |
 
 The kernel crates are unchanged. They gain no clock, no signing and no new dependency.
 Anyone may run an issuer, since the format is public. Checking anchors never needs an
 account.
 
+**What a host checks when it stores an anchor.** `importAnchors` checks the shape (step
+0), and that the session and the step at `version` exist with the same `resultHash`
+(step 3). It doesn't hash: the one JavaScript implementation of section 3 is in
+`@mowaos/verify`, which `@mowaos/host-browser` doesn't depend on. `mowa-mcp anchors
+import` also checks inclusion (step 2) through `@mowaos/verify`, and signatures too when
+given `--trust`. Whatever a host stored, verifiers check every anchor in full. A bundle
+carries `anchors` only when there are any, so bundles without anchors are unchanged.
+
 Ed25519 runs on WebCrypto in Node 22 and in current Chrome, Firefox and Safari, so the
-browser build of `@mowaos/verify` can check anchors too.
+browser build of `@mowaos/verify` can check anchors too. The playground's headless
+Chrome self-test does: it issues an anchor in the browser, stores it in IndexedDB,
+exports it and verifies it.
 
 ## 8. Test vectors
 
@@ -216,6 +252,9 @@ browser build of `@mowaos/verify` can check anchors too.
 - **Eleven negative cases,** each a single change to one anchor, with the code that steps
   1–2 of section 6 MUST return. Step 3 needs a bundle, so it is tested with bundles in
   `@mowaos/verify`'s own tests.
+- **`ed25519Edge`:** a non-canonical signature (`S + L`) and the small-order identity key
+  with a trivial signature. A verifier MUST reject both, whatever its Ed25519 library
+  does (section 4).
 
 The leaves use synthetic `resultHash` values, so these vectors don't change when the
 kernel version does.
@@ -230,6 +269,3 @@ kernel version does.
   checkpoints can prove the log only grew.
 - **Key rotation and revocation** for the hosted issuer. A pinned MO·WA issuer key ships
   in `@mowaos/verify` only once this policy exists.
-- **How hosts store and export anchors.** The storage interface (`MowaStorage`) and
-  `exportVerificationBundle` gain an `anchors` field. Their exact shape is part of the
-  implementation work.

@@ -12,6 +12,12 @@ in the browser and provides what the kernel deliberately leaves out:
 - **Verification:** every step's event, facts and context are kept with its commit,
   and `exportVerificationBundle(sessionIds)` exports a case so anyone can replay its
   decisions with the open kernel.
+- **Anchors** (since 0.7.0, [docs/anchoring.md](../../docs/anchoring.md)):
+  `importAnchors(anchors)` stores an issuer's anchors once they fit the host's records
+  (the session and step exist, with the same `resultHash`), and exported bundles carry
+  them. `MowaStorage` adapters support anchors through the optional `saveAnchor` and
+  `getAnchors` methods; `IndexedDbStorage` keeps them in its version 4 schema, which
+  existing databases upgrade to on first open.
 
 The kernel's WASM module is passed in, not bundled, so you control which verified
 build you run:
