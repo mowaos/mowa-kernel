@@ -449,3 +449,29 @@ describe("anchors: import, list, export, verify", () => {
     assert.equal(ours.stderr, standalone.stderr);
   });
 });
+
+describe("output to a reader that closes early (mowa-mcp … | head)", () => {
+  it("exits quietly with the command's own exit code, no EPIPE stack trace", async () => {
+    const r = execFileSync(process.execPath, [cli, "try"], { encoding: "utf8", env: { ...process.env, NO_COLOR: "1" } });
+    const good = r.match(/verify (\S+bundle\.json)/)[1];
+    const edited = r.match(/verify (\S+bundle-edited\.json)/)[1];
+    const closedEarly = (args) =>
+      new Promise((done) => {
+        const child = spawn(process.execPath, [cli, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+        child.stdout.destroy(); // the reader is gone before anything is written
+        let stderr = "";
+        child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
+        child.on("exit", (code) => done({ code, stderr }));
+      });
+    const ok = await closedEarly(["verify", good]);
+    assert.equal(ok.code, 0);
+    assert.equal(ok.stderr, "");
+    const bad = await closedEarly(["verify", edited]);
+    assert.equal(bad.code, 1, "a failed check still exits 1");
+    assert.doesNotMatch(bad.stderr, /EPIPE|at .*cli\.js/);
+    assert.match(bad.stderr, /^FAIL: /, "the failure report still reaches stderr");
+    const help = await closedEarly(["help"]);
+    assert.equal(help.code, 0);
+    assert.equal(help.stderr, "");
+  });
+});

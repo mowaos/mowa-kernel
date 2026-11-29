@@ -1,5 +1,10 @@
 // The few Node APIs this package uses, declared here so it builds without @types/node.
 
+interface OutputStream {
+  write(text: string): boolean;
+  on(event: "error", listener: (err: Error & { code?: string }) => void): void;
+}
+
 declare const process: {
   argv: string[];
   env: Record<string, string | undefined>;
@@ -8,8 +13,8 @@ declare const process: {
     on(event: "data", listener: (chunk: string) => void): void;
     on(event: "end", listener: () => void): void;
   };
-  stdout: { write(text: string): boolean; isTTY?: boolean };
-  stderr: { write(text: string): boolean };
+  stdout: OutputStream & { isTTY?: boolean };
+  stderr: OutputStream;
   exit(code?: number): never;
   exitCode: number | undefined;
   emitWarning: (warning: string | Error, ...rest: unknown[]) => void;

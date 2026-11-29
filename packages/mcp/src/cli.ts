@@ -352,4 +352,13 @@ async function main(): Promise<void> {
   }
 }
 
+// A reader that goes away early (mowa-mcp … | head) is not an error: stop quietly, with
+// the exit code the command already had, as other command-line tools do.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (err) => {
+    if (err.code === "EPIPE") process.exit(process.exitCode ?? 0);
+    throw err;
+  });
+}
+
 main().catch((err) => fail(err instanceof Error ? err.message : String(err), 1));
