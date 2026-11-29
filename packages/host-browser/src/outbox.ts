@@ -37,7 +37,8 @@ export class OutboxDispatcher {
   private readonly maxBackoffMs: number;
   private readonly unhandledGraceIntervalMs: number;
   private readonly maxUnhandledGraceMs: number;
-  private isRunning = false;
+  /** The pass in progress, if any. */
+  private running: Promise<{ processed: number; failed: number; pending: number }> | null = null;
 
   constructor(
     private readonly storage: MowaStorage,
@@ -139,93 +140,83 @@ export class OutboxDispatcher {
   }
 
   /**
-   * Drain pending outbox records asynchronously outside the session lock.
+   * Drain pending outbox records, outside the session lock. If a pass is already
+   * running (the host starts one after every commit), this waits for it and then runs
+   * its own, so it never returns before the records due when it was called have been
+   * tried. Before 0.8.1 it returned at once in that case, having done nothing, which
+   * only showed with storage slower than memory.
    */
   async dispatchPending(): Promise<{ processed: number; failed: number; pending: number }> {
-    if (this.isRunning) {
-      return { processed: 0, failed: 0, pending: 0 };
+    while (this.running) await this.running.catch(() => undefined);
+    const pass = this.runPass();
+    this.running = pass;
+    try {
+      return await pass;
+    } finally {
+      if (this.running === pass) this.running = null;
     }
-    this.isRunning = true;
+  }
 
+  /** Resolves once no pass is running: after a commit, to see settled effect statuses. */
+  async idle(): Promise<void> {
+    while (this.running) await this.running.catch(() => undefined);
+  }
+
+  private async runPass(): Promise<{ processed: number; failed: number; pending: number }> {
     let processed = 0;
     let failed = 0;
     let pending = 0;
 
-    try {
-      const now = Date.now();
-      const records = await this.storage.getPendingOutbox(this.batchSize, now);
+    const now = Date.now();
+    const records = await this.storage.getPendingOutbox(this.batchSize, now);
 
-      for (const record of records) {
-        const handler = this.handlers.get(record.effect.kind);
-        if (!handler) {
-          // Effect kind has no handler registered.
-          // In MV3 service workers, handlers might register after initial wake-up.
-          // Push nextAttemptAt forward so it leaves the due window without blocking other records.
-          const unhandledSince = record.unhandledSince ?? now;
-          if (now - unhandledSince >= this.maxUnhandledGraceMs) {
-            await this.storage.updateOutboxStatus(record.outboxId, "FAILED_DLQ", {
-              lastAttemptAt: now,
-              lastError: `UNHANDLED_EFFECT_KIND: No handler registered for '${record.effect.kind}' within grace period`,
-            });
-            failed++;
-          } else {
-            await this.storage.updateOutboxStatus(record.outboxId, "PENDING", {
-              nextAttemptAt: now + this.unhandledGraceIntervalMs,
-              unhandledSince,
-            });
-            pending++;
-          }
-          continue;
+    for (const record of records) {
+      const handler = this.handlers.get(record.effect.kind);
+      if (!handler) {
+        // Effect kind has no handler registered.
+        // In MV3 service workers, handlers might register after initial wake-up.
+        // Push nextAttemptAt forward so it leaves the due window without blocking other records.
+        const unhandledSince = record.unhandledSince ?? now;
+        if (now - unhandledSince >= this.maxUnhandledGraceMs) {
+          await this.storage.updateOutboxStatus(record.outboxId, "FAILED_DLQ", {
+            lastAttemptAt: now,
+            lastError: `UNHANDLED_EFFECT_KIND: No handler registered for '${record.effect.kind}' within grace period`,
+          });
+          failed++;
+        } else {
+          await this.storage.updateOutboxStatus(record.outboxId, "PENDING", {
+            nextAttemptAt: now + this.unhandledGraceIntervalMs,
+            unhandledSince,
+          });
+          pending++;
         }
+        continue;
+      }
 
-        try {
-          // Attempt dispatch
-          const result = await handler(record);
+      try {
+        // Attempt dispatch
+        const result = await handler(record);
 
-          if (result === "SUCCESS") {
-            // Success: mark DISPATCHED without incrementing retry attempts
-            await this.storage.updateOutboxStatus(record.outboxId, "DISPATCHED", {
-              lastAttemptAt: Date.now(),
-            });
-            processed++;
-          } else if (result === "AWAIT_CONFIRMATION") {
-            // Awaiting operator approval: move to AWAIT_CONFIRMATION, do NOT increment attempts!
-            await this.storage.updateOutboxStatus(record.outboxId, "AWAIT_CONFIRMATION", {
-              lastAttemptAt: Date.now(),
-            });
-            pending++;
-          } else {
-            // Handler explicitly requested RETRY
-            const nextAttempts = record.attempts + 1;
-            if (nextAttempts >= this.maxAttempts) {
-              await this.storage.updateOutboxStatus(record.outboxId, "FAILED_DLQ", {
-                attempts: nextAttempts,
-                lastAttemptAt: Date.now(),
-                lastError: `Exceeded max retry attempts (${this.maxAttempts})`,
-              });
-              failed++;
-            } else {
-              const delay = this.calculateBackoff(nextAttempts);
-              await this.storage.updateOutboxStatus(record.outboxId, "PENDING", {
-                attempts: nextAttempts,
-                nextAttemptAt: Date.now() + delay,
-                lastAttemptAt: Date.now(),
-                lastError: "Handler requested retry",
-              });
-              pending++;
-            }
-          }
-        } catch (err) {
-          // Handler threw exception during execution
-          const errMsg = err instanceof Error ? err.message : String(err);
+        if (result === "SUCCESS") {
+          // Success: mark DISPATCHED without incrementing retry attempts
+          await this.storage.updateOutboxStatus(record.outboxId, "DISPATCHED", {
+            lastAttemptAt: Date.now(),
+          });
+          processed++;
+        } else if (result === "AWAIT_CONFIRMATION") {
+          // Awaiting operator approval: move to AWAIT_CONFIRMATION, do NOT increment attempts!
+          await this.storage.updateOutboxStatus(record.outboxId, "AWAIT_CONFIRMATION", {
+            lastAttemptAt: Date.now(),
+          });
+          pending++;
+        } else {
+          // Handler explicitly requested RETRY
           const nextAttempts = record.attempts + 1;
-          const isDlq = nextAttempts >= this.maxAttempts;
-
-          if (isDlq) {
+          if (nextAttempts >= this.maxAttempts) {
             await this.storage.updateOutboxStatus(record.outboxId, "FAILED_DLQ", {
               attempts: nextAttempts,
               lastAttemptAt: Date.now(),
-              lastError: errMsg,
+              lastError: `Exceeded max retry attempts (${this.maxAttempts})`,
             });
             failed++;
           } else {
@@ -234,14 +225,35 @@ export class OutboxDispatcher {
               attempts: nextAttempts,
               nextAttemptAt: Date.now() + delay,
               lastAttemptAt: Date.now(),
-              lastError: errMsg,
+              lastError: "Handler requested retry",
             });
             pending++;
           }
         }
+      } catch (err) {
+        // Handler threw exception during execution
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const nextAttempts = record.attempts + 1;
+        const isDlq = nextAttempts >= this.maxAttempts;
+
+        if (isDlq) {
+          await this.storage.updateOutboxStatus(record.outboxId, "FAILED_DLQ", {
+            attempts: nextAttempts,
+            lastAttemptAt: Date.now(),
+            lastError: errMsg,
+          });
+          failed++;
+        } else {
+          const delay = this.calculateBackoff(nextAttempts);
+          await this.storage.updateOutboxStatus(record.outboxId, "PENDING", {
+            attempts: nextAttempts,
+            nextAttemptAt: Date.now() + delay,
+            lastAttemptAt: Date.now(),
+            lastError: errMsg,
+          });
+          pending++;
+        }
       }
-    } finally {
-      this.isRunning = false;
     }
 
     return { processed, failed, pending };

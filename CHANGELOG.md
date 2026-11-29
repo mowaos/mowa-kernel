@@ -4,6 +4,21 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+- **Fixed: `OutboxDispatcher.dispatchPending()` could return without dispatching.** The
+  host starts a pass after every commit and doesn't wait for it. A `dispatchPending()`
+  call made while that pass was running returned at once, with nothing processed. It
+  now waits for the running pass and then drains again, so it never returns before the
+  records due when it was called have been tried. With in-memory storage and SQLite the
+  background pass is usually done in time, so this showed first with Postgres, through
+  the published conformance suite.
+- **New: `OutboxDispatcher.idle()`,** which resolves once no pass is running, for
+  checking settled effect statuses after a commit.
+- **Conformance suite:** the outbox tests wait for `idle()` before checking state, so they
+  don't depend on storage speed. New test 17 slows storage down to reproduce the bug,
+  and fails against 0.8.0.
+
 ## 0.8.0 (2026-11-29)
 
 Two additions for code built on the packages. Decisions are unchanged: every `flowHash`,

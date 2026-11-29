@@ -270,6 +270,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         flowHash,
         ctx: { asOf: 1000, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       // Advance with MISSING invoice fact -> guard fails, routes to REVIEW
       const commit = await host.advanceSession({
@@ -289,6 +290,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         },
         ctx: { asOf: 2000, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       assert.equal(commit.newSession.state, "REVIEW");
       assert.equal(commit.audit.guardFailed, true);
@@ -324,6 +326,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         flowHash,
         ctx: { asOf: 1, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       const commit = await host.advanceSession({
         sessionId,
@@ -340,6 +343,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         facts: { facts: { "doc:invoice": "MISSING" } },
         ctx: { asOf: 2, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       const draftEffectId = commit.outbox[0].id;
 
@@ -405,6 +409,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         flowHash,
         ctx: { asOf: 1, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       // Advance creates REQUEST_REVIEW which has NO handler registered
       await host.advanceSession({
@@ -422,6 +427,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         facts: { facts: { "doc:invoice": "MISSING" } },
         ctx: { asOf: 2, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       // Intake effect was already handled during startSession
       assert.equal(intakeHandled, true);
@@ -475,6 +481,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         flowHash,
         ctx: { asOf: 1, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       await host.advanceSession({
         sessionId,
@@ -491,6 +498,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         facts: { facts: { "doc:invoice": "MISSING" } },
         ctx: { asOf: 2, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       const pending = await storage.getPendingOutbox(10, Date.now() + 20000);
       const unhandled = pending.find((p) => p.effect.kind === "REQUEST_REVIEW");
@@ -690,6 +698,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
         flowHash,
         ctx: { asOf: 1000, contextRefs: {} },
       });
+      await outbox.idle(); // the host's own pass after the commit
 
       // Run outbox dispatch to move effect to AWAIT_CONFIRMATION
       await outbox.dispatchPending();
@@ -905,6 +914,47 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
       const bareHost = new MowaBrowserHost(kernel, { storage: bare });
       assert.equal("anchors" in (await bareHost.exportVerificationBundle(["S_ANC"])), false);
       await assert.rejects(bareHost.importAnchors([a0]), /does not support anchors/);
+    });
+
+    it("17. dispatchPending during a running pass waits for it and drains; idle() waits for quiet", async () => {
+      // Slow storage, as a networked database is: the host's own pass after a commit is
+      // still running when the caller asks to dispatch. Before 0.8.1 that call returned
+      // at once, having done nothing.
+      const base = await makeStorage();
+      const storage = new Proxy(base, {
+        get(target, key) {
+          const value = target[key];
+          if (key === "getPendingOutbox") {
+            return async (...args) => {
+              await new Promise((r) => setTimeout(r, 20));
+              return value.apply(target, args);
+            };
+          }
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const outbox = new OutboxDispatcher(storage);
+      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const { flowHash } = await host.installFlow(sampleFlow());
+      let calls = 0;
+      outbox.registerHandler("EMIT_INTAKE_NOTIFICATION", async () => {
+        calls += 1;
+        return "SUCCESS";
+      });
+      const ev = (id) => ({
+        id, type: "INIT", source: "test", caseId: `CASE_${id}`, timestamp: 1, idempotencyKey: `k_${id}`,
+        actor: { type: "SYSTEM", id: "S" }, payload: {},
+      });
+
+      const first = await host.startSession({ sessionId: "S_DISPATCH", event: ev("A"), flowHash, ctx: { asOf: 1, contextRefs: {} } });
+      await outbox.dispatchPending();
+      assert.equal((await storage.getOutbox(first.outbox[0].id)).status, "DISPATCHED", "dispatched when dispatchPending returns");
+      assert.equal(calls, 1, "and only once");
+
+      const second = await host.startSession({ sessionId: "S_IDLE", event: ev("B"), flowHash, ctx: { asOf: 1, contextRefs: {} } });
+      await outbox.idle();
+      assert.equal((await storage.getOutbox(second.outbox[0].id)).status, "DISPATCHED", "the host's own pass is done when idle() returns");
+      assert.equal(calls, 2);
     });
   });
 }
