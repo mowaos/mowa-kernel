@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.10.0 (unreleased)
+## 0.10.0 (2026-11-29)
 
 Hardening at the edges of the kernel: who can change an effect's status, a stored flow, or
 a person's decision. Decisions are unchanged: every `flowHash`, `decisionHash`,
