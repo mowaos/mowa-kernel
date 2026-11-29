@@ -4,9 +4,13 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## Unreleased
+## 0.8.0 (2026-11-29)
 
-Two additions for code built on the packages; decisions are unchanged.
+Two additions for code built on the packages. Decisions are unchanged: every `flowHash`,
+`decisionHash`, `factsHash`, identifier and outbox entry is the same as in 0.7.0, and the
+anchor format is unchanged. As on every release, `kernelVersion` in audit records changes
+(to `0.8.0`), and with it each `resultHash`. Bundles recorded with 0.7.0 verify with
+`npx @mowaos/verify@0.7.0`.
 
 - **`@mowaos/host-browser/conformance`:** the shared host conformance suite is now
   published, with TypeScript types. A storage adapter outside this repository runs
