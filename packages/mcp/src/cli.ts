@@ -23,7 +23,7 @@ import { AGENT_ACTOR_TYPE, AgentHost } from "./agent-host.js";
 import { McpServer, serveStdio } from "./server.js";
 import { EXAMPLE_FLOW, runTry } from "./try.js";
 
-const VERSION = "0.8.1";
+const VERSION = "0.9.0";
 const USAGE = `mowa-mcp ${VERSION}: an MCP server that puts the MO·WA OS kernel in front of an AI agent.
 
 First run (no setup, about a second):
