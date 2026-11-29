@@ -66,9 +66,19 @@ To put your own agent on the same flow, add this to your MCP client:
    `mowa-mcp verify` runs the same checks as `npx @mowaos/verify`, which stays a
    separate package for auditors who don't need the server.
 
+   `act` (as a person), `confirm` and `reject` record a person's decision, so since
+   0.10.0 they run only in an interactive terminal, and ask you to type the case id
+   back. An agent's tool call cannot answer that. Scripts on a machine where no agent
+   has a shell can set `MOWA_MCP_UNATTENDED=1`.
+
 **Keep the flow, the facts file and the database (`~/.mowa/mcp.db` by default) where
 the agent cannot write.** A coding agent can edit files in its working folder. If it
-could edit its own facts, the checks that depend on them would mean nothing.
+could edit its own facts, the checks that depend on them would mean nothing. An agent
+with a shell that runs as your OS user can also reach files outside that folder, so the
+safest setup runs `mowa-mcp serve` as an OS user the agent is not, and gives the agent
+only the stdio pipe. `serve` warns when its own user can change the database or the
+facts file, and each decision records the facts file's SHA-256
+(`contextRefs.factsFile`), so an edited facts file shows in the record.
 
 ## Anchors (since 0.7.0)
 
