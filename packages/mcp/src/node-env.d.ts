@@ -9,6 +9,7 @@ declare const process: {
   argv: string[];
   env: Record<string, string | undefined>;
   stdin: {
+    isTTY?: boolean;
     setEncoding(encoding: string): void;
     on(event: "data", listener: (chunk: string) => void): void;
     on(event: "end", listener: () => void): void;
@@ -18,7 +19,12 @@ declare const process: {
   exit(code?: number): never;
   exitCode: number | undefined;
   emitWarning: (warning: string | Error, ...rest: unknown[]) => void;
+  getuid?: () => number;
 };
+
+interface NodeBytes extends Uint8Array {
+  toString(encoding?: "utf8"): string;
+}
 
 declare module "node:sqlite" {
   export type SqlValue = null | number | bigint | string | Uint8Array;
@@ -38,6 +44,10 @@ declare module "node:sqlite" {
 declare module "node:fs" {
   export function existsSync(path: string): boolean;
   export function readFileSync(path: string, encoding: "utf8"): string;
+  export function readFileSync(path: string): NodeBytes;
+  export function accessSync(path: string, mode?: number): void;
+  export function statSync(path: string): { uid: number };
+  export const constants: { W_OK: number };
   export function writeFileSync(path: string, data: string): void;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
   export function mkdtempSync(prefix: string): string;
@@ -60,4 +70,9 @@ declare module "node:url" {
 
 declare module "node:crypto" {
   export function randomBytes(size: number): { toString(encoding: "hex"): string };
+  export function createHash(algorithm: "sha256"): { update(data: Uint8Array | string): { digest(encoding: "hex"): string } };
+}
+
+declare module "node:readline/promises" {
+  export function createInterface(options: { input: unknown; output: unknown }): { question(query: string): Promise<string>; close(): void };
 }

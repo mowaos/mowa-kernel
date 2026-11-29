@@ -9,6 +9,12 @@ export interface HostSuiteOptions {
   makeStorage: () => MowaStorage | Promise<MowaStorage>;
   /** Deletes every step record from a storage, to imitate a host from before 0.5.0. */
   clearSteps: (storage: MowaStorage) => void | Promise<void>;
+  /**
+   * Optional: overwrites the flow stored under `flowHash` with `flow`, bypassing the
+   * storage's own rules, as someone with database access could (test 19). Without it the
+   * suite tries `saveFlow`; a storage that keeps a flow's first content passes either way.
+   */
+  tamperFlow?: (storage: MowaStorage, flowHash: string, flow: unknown) => void | Promise<void>;
 }
 
 /** Registers the host conformance tests (node:test) for one storage adapter. */

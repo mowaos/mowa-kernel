@@ -20,6 +20,12 @@ export interface McpSuiteOptions {
   personConfirm(effectId: string): Promise<{ resultHash: string }>;
   /** The case's verification bundle. */
   exportBundle(caseId: string): Promise<unknown>;
+  /**
+   * Does the host give agents a case's full bundle (`mowa://case/{id}/bundle`)? Default
+   * true. A host that keeps bundles for people says false, and the suite checks that the
+   * agent's read is refused instead.
+   */
+  agentBundles?: boolean;
 }
 
 /** The example flow every host under test serves for new cases. */

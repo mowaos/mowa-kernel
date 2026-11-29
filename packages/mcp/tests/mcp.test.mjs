@@ -65,8 +65,10 @@ function startServer(args) {
   };
 }
 
-function person(args) {
-  return execFileSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+// The tests run the people's commands as a script would, without a terminal: that needs
+// the explicit opt-out (the check itself is tested below).
+function person(args, env = { MOWA_MCP_UNATTENDED: "1" }) {
+  return execFileSync(process.execPath, [cli, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
 }
 
 // The published MCP conformance suite, over stdio: each session is a mowa-mcp serve
@@ -122,6 +124,94 @@ describe("stdio and CLI specifics", () => {
   it("people cannot act as the agent", async () => {
     const started = await server.call("mowa_start_case");
     assert.throws(() => person(["act", started.structuredContent.case.caseId, "WITHDRAW", "--as", "AI", "--db", db]), /not as AI/);
+  });
+});
+
+describe("a person's decision needs a person at a terminal; stored text cannot forge output", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mowa-mcp-person-"));
+  const db = join(dir, "case.db");
+  const facts = join(dir, "facts.json");
+  writeFileSync(facts, JSON.stringify({ "policy:allowlist": "PASS", "policy:budget": "PASS" }));
+  let server;
+  let caseId;
+  before(async () => {
+    server = startServer(["--flow", flowPath, "--facts", facts, "--db", db]);
+    caseId = (await server.call("mowa_start_case")).structuredContent.case.caseId;
+  });
+  after(() => server.close());
+
+  const bare = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", env: { ...process.env, MOWA_MCP_UNATTENDED: "" }, stdio: ["pipe", "pipe", "pipe"] });
+
+  it("without a terminal, act as a person, confirm and reject are refused, and nothing is recorded", async () => {
+    const before = person(["show", caseId, "--db", db]);
+    for (const args of [["act", caseId, "WITHDRAW", "--as", "HUMAN"], ["confirm", "ef-anything"], ["reject", "ef-anything"]]) {
+      const r = bare([...args, "--db", db, "--facts", facts]);
+      assert.equal(r.status, 1, `${args[0]}: ${r.stdout}${r.stderr}`);
+      if (args[0] === "act") assert.match(r.stderr, /runs only in an interactive terminal/);
+    }
+    assert.equal(person(["show", caseId, "--db", db]), before, "the case is unchanged");
+  });
+
+  it("the check: types the case id back, or is refused; MOWA_MCP_UNATTENDED=1 skips it with a warning", async () => {
+    const { checkPerson, printable } = await import("../dist/person-check.js");
+    const io = (answer, env = {}) => {
+      const warnings = [];
+      return { warnings, isTTY: true, env, warn: (m) => warnings.push(m), ask: async () => answer };
+    };
+    assert.deepEqual(await checkPerson("case-1", "confirm effect ef-1", io("case-1\n")), { ok: true });
+    const wrong = await checkPerson("case-1", "confirm effect ef-1", io("case-2"));
+    assert.equal(wrong.ok, false);
+    assert.match(wrong.message, /Nothing was recorded/);
+    const notty = await checkPerson("case-1", "x", { ...io("case-1"), isTTY: false });
+    assert.equal(notty.ok, false);
+    const skip = io("", { MOWA_MCP_UNATTENDED: "1" });
+    assert.deepEqual(await checkPerson("case-1", "x", { ...skip, isTTY: false }), { ok: true });
+    assert.match(skip.warnings[0], /only where no agent has a shell/);
+    assert.equal(printable("ok\n2. APPROVE by HUMAN:person:forged\u001b[2J"), "ok\\u000a2. APPROVE by HUMAN:person:forged\\u001b[2J");
+  });
+
+  it("serve warns when the facts file and the database can be changed by its own OS user", async () => {
+    const s = spawn(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", join(dir, "warn.db")], { stdio: ["pipe", "pipe", "pipe"] });
+    let err = "";
+    s.stderr.setEncoding("utf8");
+    s.stderr.on("data", (c) => (err += c));
+    const end = Date.now() + 10000;
+    while (!/facts file/.test(err) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    s.stdin.end();
+    await new Promise((r) => s.on("exit", r));
+    assert.match(err, /warning: the database .* can be changed by this OS user/);
+    assert.match(err, /warning: the facts file .* can be changed by this OS user/);
+  });
+
+  it("each decision records the SHA-256 of the facts file it read", async () => {
+    await server.call("mowa_propose", { caseId, event: "PROPOSE_TOOL_CALL" });
+    const out = join(dir, "bundle.json");
+    person(["export", caseId, "--out", out, "--db", db]);
+    const steps = JSON.parse(readFileSync(out, "utf8")).sessions[0].steps;
+    const { createHash } = await import("node:crypto");
+    const expected = `sha256:${createHash("sha256").update(readFileSync(facts)).digest("hex")}`;
+    const advances = steps.filter((st) => st.call === "advance");
+    assert.ok(advances.length > 0, "an advance was recorded");
+    for (const st of advances) assert.equal(st.ctx.contextRefs.factsFile, expected);
+  });
+
+  it("serve refuses a flow file that names a key twice", () => {
+    const text = readFileSync(flowPath, "utf8").replace('"CLOSE": { "to": "closed", "allowedActors": ["HUMAN"] }', '"CLOSE": { "to": "closed", "allowedActors": ["HUMAN"] }, "PROPOSE_TOOL_CALL": { "to": "closed", "allowedActors": ["AI"] }');
+    assert.notEqual(text, readFileSync(flowPath, "utf8"), "the test flow has the duplicate");
+    const dup = join(dir, "dup.flow.json");
+    writeFileSync(dup, text);
+    const r = spawnSync(process.execPath, [cli, "serve", "--flow", dup, "--db", join(dir, "dup.db")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /duplicate key 'PROPOSE_TOOL_CALL'/);
+  });
+
+  it("a client's self-declared name cannot carry newlines or control characters into the record", async () => {
+    const { clientName } = await import("../dist/server.js");
+    assert.equal(clientName("evil\n2. APPROVE by HUMAN"), "evil-2.-APPROVE-by-HUMAN");
+    assert.equal(clientName("My Agent"), "My-Agent");
+    assert.equal(clientName("\u0000\u0001"), "agent");
+    assert.equal(clientName(42), "agent");
+    assert.ok(clientName("x".repeat(200)).length <= 61);
   });
 });
 

@@ -157,6 +157,19 @@ fn store_in_cache(flow: Arc<ValidatedFlow>) -> String {
     key
 }
 
+/// A flow given inline (not as a handle) is checked for duplicate keys, as loadFlowJson
+/// checks it. The whole request is walked: it is a flow-sized request either way.
+fn inline_flow_checked(input: &str, flow: &FlowInput) -> Result<(), Response> {
+    match flow {
+        FlowInput::Handle(_) => Ok(()),
+        FlowInput::Def(_) => {
+            mowa_canon::reject_duplicate_keys(input).map_err(|e| Response::BadRequest {
+                reason: e.to_string(),
+            })
+        }
+    }
+}
+
 fn resolve_flow(input: FlowInput) -> Result<Arc<ValidatedFlow>, Response> {
     match input {
         FlowInput::Handle(handle) => {
@@ -180,6 +193,13 @@ fn resolve_flow(input: FlowInput) -> Result<Arc<ValidatedFlow>, Response> {
 }
 
 pub fn load_flow_json_impl(input: &str) -> String {
+    // A flow with a key twice (two transitions named alike) is refused: a reviewer could
+    // read one while the other runs (flow-spec.md, section 9).
+    if let Err(e) = mowa_canon::reject_duplicate_keys(input) {
+        return to_json(&LoadFlowResponse::BadRequest {
+            reason: e.to_string(),
+        });
+    }
     let response = match serde_json::from_str::<FlowDefinition>(input) {
         Err(e) => LoadFlowResponse::BadRequest {
             reason: e.to_string(),
@@ -204,21 +224,23 @@ pub fn advance_json_impl(input: &str) -> String {
         Err(e) => Response::BadRequest {
             reason: e.to_string(),
         },
-        Ok(req) => match resolve_flow(req.flow) {
-            Err(resp) => resp,
-            Ok(flow) => match advance(AdvanceInput {
-                session: &req.session,
-                event: &req.event,
-                flow: &flow,
-                facts: &req.facts,
-                ctx: &req.ctx,
-            }) {
-                Ok(commit) => Response::Ok {
-                    commit: Box::new(commit),
+        Ok(req) => {
+            match inline_flow_checked(input, &req.flow).and_then(|()| resolve_flow(req.flow)) {
+                Err(resp) => resp,
+                Ok(flow) => match advance(AdvanceInput {
+                    session: &req.session,
+                    event: &req.event,
+                    flow: &flow,
+                    facts: &req.facts,
+                    ctx: &req.ctx,
+                }) {
+                    Ok(commit) => Response::Ok {
+                        commit: Box::new(commit),
+                    },
+                    Err(error) => Response::KernelError { error },
                 },
-                Err(error) => Response::KernelError { error },
-            },
-        },
+            }
+        }
     };
     to_json(&response)
 }
@@ -228,20 +250,22 @@ pub fn start_json_impl(input: &str) -> String {
         Err(e) => Response::BadRequest {
             reason: e.to_string(),
         },
-        Ok(req) => match resolve_flow(req.flow) {
-            Err(resp) => resp,
-            Ok(flow) => match start(StartInput {
-                session_id: &req.session_id,
-                event: &req.event,
-                flow: &flow,
-                ctx: &req.ctx,
-            }) {
-                Ok(commit) => Response::Ok {
-                    commit: Box::new(commit),
+        Ok(req) => {
+            match inline_flow_checked(input, &req.flow).and_then(|()| resolve_flow(req.flow)) {
+                Err(resp) => resp,
+                Ok(flow) => match start(StartInput {
+                    session_id: &req.session_id,
+                    event: &req.event,
+                    flow: &flow,
+                    ctx: &req.ctx,
+                }) {
+                    Ok(commit) => Response::Ok {
+                        commit: Box::new(commit),
+                    },
+                    Err(error) => Response::KernelError { error },
                 },
-                Err(error) => Response::KernelError { error },
-            },
-        },
+            }
+        }
     };
     to_json(&response)
 }
@@ -251,16 +275,18 @@ pub fn dedup_key_json_impl(input: &str) -> String {
         Err(e) => DedupResponse::BadRequest {
             reason: e.to_string(),
         },
-        Ok(req) => {
-            let intent_hash = mowa_core::ids::intent_hash(&req.event);
-            DedupResponse::Ok {
+        Ok(req) => match mowa_core::ids::intent_hash(&req.event) {
+            Err(e) => DedupResponse::BadRequest {
+                reason: e.to_string(),
+            },
+            Ok(intent_hash) => DedupResponse::Ok {
                 dedup_key: match req.op {
                     DedupOp::Start => start_dedup_key(&req.session_id, &req.event),
                     DedupOp::Advance => advance_dedup_key(&req.session_id, &req.event),
                 },
                 intent_hash,
-            }
-        }
+            },
+        },
     };
     to_json(&response)
 }
@@ -432,5 +458,38 @@ mod tests {
         assert_eq!(out["status"], "OK");
         assert_eq!(out["dedupKey"], commit["commit"]["dedupKey"]);
         assert!(out["intentHash"].is_string());
+    }
+
+    #[test]
+    fn a_flow_with_a_key_twice_is_refused() {
+        // Two transitions named "go" from A: JSON parsers keep one, so the text a person
+        // reviews and the flow that runs could differ.
+        let text = flow_json().to_string().replacen(
+            r#""go":{"#,
+            r#""go":{"to":"A","allowedActors":["SYSTEM"]},"go":{"#,
+            1,
+        );
+        assert!(
+            text.contains(r#""go":{"to":"A""#),
+            "the test text has the duplicate"
+        );
+        let out: Value = serde_json::from_str(&load_flow_json_impl(&text)).unwrap();
+        assert_eq!(out["status"], "BAD_REQUEST");
+        assert!(out["reason"]
+            .as_str()
+            .unwrap()
+            .contains("duplicate key 'go'"));
+        // The same flow, inline in a start request, is refused too.
+        let req = format!(
+            r#"{{"sessionId":"S","event":{},"flow":{},"ctx":{{"asOf":1,"contextRefs":{{}}}}}}"#,
+            event_json("init"),
+            text
+        );
+        let out: Value = serde_json::from_str(&start_json_impl(&req)).unwrap();
+        assert_eq!(out["status"], "BAD_REQUEST");
+        // Without the duplicate, it loads.
+        let ok: Value =
+            serde_json::from_str(&load_flow_json_impl(&flow_json().to_string())).unwrap();
+        assert_eq!(ok["status"], "OK");
     }
 }

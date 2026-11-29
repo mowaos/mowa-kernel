@@ -35,6 +35,9 @@ export const META = {
 
 export function mcpSuite(name, options) {
   const { connect, agentId, setFacts, personAct, personConfirm, exportBundle } = options;
+  // A host may keep full bundles from agents (people and auditors only): it then refuses
+  // the bundle resource, and the suite checks that refusal instead.
+  const agentBundles = options.agentBundles ?? true;
 
   describe(`MCP conformance: ${name}`, () => {
     let mcp;
@@ -172,10 +175,17 @@ export function mcpSuite(name, options) {
         for (const i of [2, 4]) assert.match(steps[i].actor, /^(?!AI:)[A-Z_]+:/, `step ${i} is a person's`);
       });
 
-      it("serves the case and its bundle as resources", async () => {
+      it(agentBundles ? "serves the case and its bundle as resources" : "serves the case as a resource, and refuses the agent its bundle", async () => {
         const list = await mcp.send("resources/list", { _meta: META });
         assert.ok(list.result.resources.some((r) => r.uri === `mowa://case/${caseId}`));
         const read = await mcp.send("resources/read", { uri: `mowa://case/${caseId}/bundle`, _meta: META });
+        if (!agentBundles) {
+          assert.ok(read.error, "the bundle is refused");
+          assert.equal(read.result, undefined);
+          const view = await mcp.send("resources/read", { uri: `mowa://case/${caseId}`, _meta: META });
+          assert.equal(JSON.parse(view.result.contents[0].text).caseId, caseId);
+          return;
+        }
         const bundle = JSON.parse(read.result.contents[0].text);
         assert.equal(bundle.format, "mowa.verification-bundle/1");
         assert.equal(bundle.sessions[0].steps.length, 5);

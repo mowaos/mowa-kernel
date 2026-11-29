@@ -9,9 +9,10 @@
 //! Every hash in the kernel (idempotency key, result hash, flow hash) is SHA-256 over
 //! this form, so external hosts can reproduce it byte-for-byte.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
@@ -34,6 +35,8 @@ pub enum CanonError {
     Float,
     IntOutOfRange,
     Json(String),
+    /// The same key twice in one JSON object (see [`reject_duplicate_keys`]).
+    DuplicateKey(String),
 }
 
 impl fmt::Display for CanonError {
@@ -42,6 +45,7 @@ impl fmt::Display for CanonError {
             CanonError::Float => f.write_str("floating-point numbers are not permitted"),
             CanonError::IntOutOfRange => f.write_str("integer outside +/-(2^53-1)"),
             CanonError::Json(m) => write!(f, "invalid JSON: {m}"),
+            CanonError::DuplicateKey(k) => write!(f, "duplicate key '{k}' in a JSON object"),
         }
     }
 }
@@ -76,7 +80,7 @@ impl Value {
     }
 
     /// Parse JSON text. NOTE: duplicate object keys are resolved last-wins by
-    /// serde_json; reject them at the ingress boundary if that matters.
+    /// serde_json; call [`reject_duplicate_keys`] first where that matters (flows).
     pub fn from_json_str(s: &str) -> Result<Value, CanonError> {
         let j: serde_json::Value =
             serde_json::from_str(s).map_err(|e| CanonError::Json(e.to_string()))?;
@@ -101,6 +105,86 @@ impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let j = serde_json::Value::deserialize(d)?;
         Value::from_json(j).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Checks JSON text for an object that names the same key twice, at any depth.
+///
+/// A JSON parser keeps one of the two values (serde_json and `JSON.parse` keep the last),
+/// so a person reviewing the text could read one transition while another runs. Flows
+/// given as text are checked with this before they are parsed (flow-spec.md, section 9).
+/// Only object keys are compared, as strings after JSON unescaping.
+pub fn reject_duplicate_keys(text: &str) -> Result<(), CanonError> {
+    let mut de = serde_json::Deserializer::from_str(text);
+    match Strict::deserialize(&mut de).and_then(|_| de.end()) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let msg = e.to_string();
+            match msg
+                .strip_prefix(DUPLICATE_PREFIX)
+                .and_then(|rest| rest.split('\u{0}').next())
+            {
+                Some(key) => Err(CanonError::DuplicateKey(key.to_owned())),
+                None => Err(CanonError::Json(msg)),
+            }
+        }
+    }
+}
+
+const DUPLICATE_PREFIX: &str = "mowa-duplicate-key:";
+
+/// A JSON value that is only walked, to find duplicate keys.
+struct Strict;
+
+impl<'de> Deserialize<'de> for Strict {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(StrictVisitor)
+    }
+}
+
+struct StrictVisitor;
+
+impl<'de> Visitor<'de> for StrictVisitor {
+    type Value = Strict;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Strict, E> {
+        Ok(Strict)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Strict, E> {
+        Ok(Strict)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Strict, E> {
+        Ok(Strict)
+    }
+    // Numbers are only walked here, never computed with; floats are refused later, when
+    // the value is put in canonical form.
+    #[allow(clippy::float_arithmetic)]
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Strict, E> {
+        Ok(Strict)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Strict, E> {
+        Ok(Strict)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Strict, E> {
+        Ok(Strict)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Strict, A::Error> {
+        while seq.next_element::<Strict>()?.is_some() {}
+        Ok(Strict)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Strict, A::Error> {
+        let mut seen = BTreeSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if seen.contains(&key) {
+                return Err(de::Error::custom(format!("{DUPLICATE_PREFIX}{key}\u{0}")));
+            }
+            map.next_value::<Strict>()?;
+            seen.insert(key);
+        }
+        Ok(Strict)
     }
 }
 
@@ -207,6 +291,40 @@ mod tests {
     fn keys_are_sorted_regardless_of_input_order() {
         let v = Value::from_json_str(r#"{"b":1,"a":[true,null],"c":"x"}"#).unwrap();
         assert_eq!(canonical_string(&v), r#"{"a":[true,null],"b":1,"c":"x"}"#);
+    }
+
+    #[test]
+    fn duplicate_keys_are_found_at_any_depth() {
+        assert_eq!(
+            reject_duplicate_keys(r#"{"a":1,"b":{"c":[{"d":1}]}}"#),
+            Ok(())
+        );
+        assert_eq!(
+            reject_duplicate_keys(r#"{"a":1,"a":2}"#),
+            Err(CanonError::DuplicateKey("a".into()))
+        );
+        assert_eq!(
+            reject_duplicate_keys(
+                r#"{"nodes":{"X":{"transitions":{"GO":{"to":"A"},"GO":{"to":"B"}}}}}"#
+            ),
+            Err(CanonError::DuplicateKey("GO".into()))
+        );
+        // The same key in sibling objects is fine; escapes are compared after unescaping.
+        assert_eq!(reject_duplicate_keys(r#"[{"a":1},{"a":2}]"#), Ok(()));
+        assert_eq!(
+            reject_duplicate_keys(r#"{"a":1,"\u0061":2}"#),
+            Err(CanonError::DuplicateKey("a".into()))
+        );
+        assert!(matches!(
+            reject_duplicate_keys("{not json"),
+            Err(CanonError::Json(_))
+        ));
+        assert!(matches!(
+            reject_duplicate_keys("{} trailing"),
+            Err(CanonError::Json(_))
+        ));
+        // Floats are only walked here; from_json still refuses them.
+        assert_eq!(reject_duplicate_keys(r#"{"x":1.5}"#), Ok(()));
     }
 
     #[test]

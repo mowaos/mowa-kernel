@@ -271,6 +271,20 @@ export class FlowHandleNotFoundError extends Error {
 }
 
 /**
+ * The flow stored under a hash does not hash to it: storage was changed behind the
+ * host's back. The host refuses to use it, rather than run a substituted flow.
+ */
+export class FlowHashMismatchError extends Error {
+  constructor(
+    public readonly expectedFlowHash: string,
+    public readonly actualFlowHash: string
+  ) {
+    super(`The flow stored under '${expectedFlowHash}' hashes to '${actualFlowHash}': storage was changed, and the flow is refused.`);
+    this.name = "FlowHashMismatchError";
+  }
+}
+
+/**
  * Thrown by `exportVerificationBundle` when a session's stored steps do not cover every
  * version from 0 to the current one, for example a session committed before the 0.5.0
  * storage upgrade. Such a session cannot be replayed, so it cannot be exported.

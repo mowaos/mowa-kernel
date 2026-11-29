@@ -89,7 +89,7 @@ function sampleFlow() {
   };
 }
 
-export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
+export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperFlow }) {
   const {
     MowaBrowserHost,
     WasmKernelBridge,
@@ -99,6 +99,8 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
     IdempotencyConflictError,
     IncompleteStepHistoryError,
     CasConflictError,
+    OutboxStatusConflictError,
+    FlowHashMismatchError,
   } = lib;
 
   describe(`host conformance: ${name}`, () => {
@@ -955,6 +957,94 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps }) {
       await outbox.idle();
       assert.equal((await storage.getOutbox(second.outbox[0].id)).status, "DISPATCHED", "the host's own pass is done when idle() returns");
       assert.equal(calls, 2);
+    });
+
+    /** A case whose REQUEST_REVIEW effect waits for a person (as in test 6). */
+    async function awaitingEffect(storage, outbox, sessionId) {
+      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const { flowHash } = await host.installFlow(sampleFlow());
+      outbox.registerHandler("EMIT_INTAKE_NOTIFICATION", async () => "SUCCESS");
+      outbox.registerHandler("REQUEST_REVIEW", async () => "AWAIT_CONFIRMATION");
+      const ev = (id, type) => ({
+        id, type, source: "test", caseId: `CASE_${sessionId}`, timestamp: 1, idempotencyKey: `k_${sessionId}_${id}`,
+        actor: { type: "SYSTEM", id: "S" }, payload: {},
+      });
+      await host.startSession({ sessionId, event: ev("E0", "INIT"), flowHash, ctx: { asOf: 1, contextRefs: {} } });
+      const commit = await host.advanceSession({
+        sessionId, event: ev("E1", "SUBMIT_DOCS"), facts: { facts: { "doc:invoice": "MISSING" } }, ctx: { asOf: 2, contextRefs: {} },
+      });
+      await outbox.idle();
+      await outbox.dispatchPending();
+      const effectId = commit.outbox[0].id;
+      assert.equal((await storage.getOutbox(effectId)).status, "AWAIT_CONFIRMATION");
+      return { host, effectId };
+    }
+
+    it("18. a status change applies only from the status expected: of a confirm and a reject at once, exactly one wins", async () => {
+      // Storage level: a compare-and-set that does not match writes nothing and says so.
+      const storage = await makeStorage();
+      const { effectId } = await awaitingEffect(storage, new OutboxDispatcher(storage), "S_CAS_STATUS");
+      assert.equal(await storage.updateOutboxStatus(effectId, "REJECTED", { lastError: "x" }, "PENDING"), false);
+      const unchanged = await storage.getOutbox(effectId);
+      assert.equal(unchanged.status, "AWAIT_CONFIRMATION");
+      assert.equal(unchanged.lastError, undefined);
+      assert.equal(await storage.updateOutboxStatus("no-such-effect", "REJECTED", {}, "AWAIT_CONFIRMATION"), false);
+
+      // Host level: both decisions read the effect as waiting (slow reads, as over a
+      // network), then both write. Exactly one applies; the other is refused.
+      const base = await makeStorage();
+      let held = 0;
+      const slow = new Proxy(base, {
+        get(target, key) {
+          const value = target[key];
+          if (key === "getOutbox") {
+            return async (...args) => {
+              const record = await value.apply(target, args);
+              if (held > 0) {
+                held -= 1;
+                await new Promise((r) => setTimeout(r, 30));
+              }
+              return record;
+            };
+          }
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const outbox = new OutboxDispatcher(slow);
+      const raced = await awaitingEffect(slow, outbox, "S_CAS_RACE");
+      held = 2;
+      const results = await Promise.allSettled([outbox.confirmEffect(raced.effectId), outbox.rejectEffect(raced.effectId, "no")]);
+      const won = results.filter((r) => r.status === "fulfilled");
+      const lost = results.filter((r) => r.status === "rejected");
+      assert.equal(won.length, 1, "exactly one decision applies");
+      assert.ok(lost[0].reason instanceof OutboxStatusConflictError, String(lost[0].reason));
+      const final = (await slow.getOutbox(raced.effectId)).status;
+      assert.equal(final, results[0].status === "fulfilled" ? "DISPATCHED" : "REJECTED", "the stored status is the winner's");
+
+      // Requeue too applies only from FAILED_DLQ.
+      await assert.rejects(outbox.requeueEffect(raced.effectId), /expected 'FAILED_DLQ'/);
+    });
+
+    it("19. a flow changed in storage behind the host's back is refused, not run", async () => {
+      const storage = await makeStorage();
+      const { flowHash } = await new MowaBrowserHost(kernel, { storage }).installFlow(sampleFlow());
+      const swapped = sampleFlow();
+      swapped.startActors = ["SYSTEM", "OPERATOR", "AI"];
+      // Written straight to storage, under the old hash, as someone with database access could.
+      if (tamperFlow) await tamperFlow(storage, flowHash, swapped);
+      else await storage.saveFlow(flowHash, swapped);
+      if (JSON.stringify(await storage.getFlow(flowHash)) !== JSON.stringify(swapped)) {
+        // This storage keeps a flow's first content and ignored the change: safe as well.
+        assert.deepEqual(await storage.getFlow(flowHash), sampleFlow());
+        return;
+      }
+      const fresh = new MowaBrowserHost(kernel, { storage }); // nothing cached: it reads storage
+      const event = {
+        id: "E_SWAP", type: "INIT", source: "test", caseId: "CASE_SWAP", timestamp: 1, idempotencyKey: "k_swap",
+        actor: { type: "AI", id: "agent" }, payload: {},
+      };
+      await assert.rejects(fresh.startSession({ sessionId: "S_SWAP", event, flowHash, ctx: { asOf: 1, contextRefs: {} } }), (err) => err instanceof FlowHashMismatchError);
+      assert.equal(await storage.getSession("S_SWAP"), null, "nothing was started");
     });
   });
 }

@@ -7,7 +7,7 @@
 // It knows nothing about MCP; server.ts maps tools and resources onto it.
 import type { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import {
   CasConflictError,
@@ -170,14 +170,25 @@ export class AgentHost implements McpHost {
 
   /** Facts from the host's file. The caller of a tool never supplies these. */
   readFacts(): Record<string, string> {
+    return this.readFactsFile().facts;
+  }
+
+  /**
+   * The facts, and the SHA-256 of the exact file they were read from. Each decision
+   * records that hash in `contextRefs.factsFile`, so an edited facts file shows in the
+   * record (host-contract.md, section 7).
+   */
+  private readFactsFile(): { facts: Record<string, string>; ref?: string } {
     const path = this.options.factsPath;
-    if (!path || !existsSync(path)) return {};
-    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!path || !existsSync(path)) return { facts: {} };
+    const bytes = readFileSync(path);
+    const ref = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    const raw: unknown = JSON.parse(bytes.toString("utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Facts file ${path} must hold a JSON object.`);
     for (const [k, v] of Object.entries(raw)) {
       if (typeof v !== "string") throw new Error(`Fact '${k}' in ${path} must be a string status.`);
     }
-    return raw as Record<string, string>;
+    return { facts: raw as Record<string, string>, ref };
   }
 
   private makeEvent(caseId: string, type: string, actor: ActorRef, payload: Record<string, unknown>) {
@@ -271,8 +282,9 @@ export class AgentHost implements McpHost {
     const payload = this.checkPayload(params.payload);
     if (!("value" in payload)) return { ...payload, current };
     let facts: Record<string, string>;
+    let factsRef: string | undefined;
     try {
-      facts = this.readFacts();
+      ({ facts, ref: factsRef } = this.readFactsFile());
     } catch (err) {
       return { ok: false, code: "HOST_FACTS_INVALID", message: (err as Error).message, current };
     }
@@ -282,7 +294,7 @@ export class AgentHost implements McpHost {
         sessionId: params.caseId,
         event,
         facts: { facts },
-        ctx: { asOf: event.timestamp, contextRefs: {} },
+        ctx: { asOf: event.timestamp, contextRefs: factsRef ? { factsFile: factsRef } : {} },
       });
       return this.committed(commit, params.actor.type, params.meta);
     } catch (err) {

@@ -235,8 +235,14 @@ problem it finds, not just the first. Each problem has a `code` and the details 
 `UNREACHABLE` is checked only when the start node exists. Validation is a pure function
 of the document: the same flow always gives the same result.
 
-Two layers, two kinds of error:
+Three layers, two kinds of error:
 
+0. **Text** (since 0.10.0). A flow given as JSON text (`loadFlowJson`, or inline in a
+   `start` or `advance` request) is refused with `BAD_REQUEST` if any object in it names
+   the same key twice, at any depth: two transitions with one event name, two nodes with
+   one id. A JSON parser keeps only one of the two, so the text a person reviews and the
+   flow that runs could differ. Keys are compared after JSON unescaping. Hosts that read
+   flow files SHOULD pass the file's text to the kernel, not only the parsed object.
 1. **Shape** (types, required fields, unknown fields, enum values) is checked when the
    JSON is read. A failure is `BAD_REQUEST` with a message. The JSON Schema describes
    exactly this layer: a document matches the schema if and only if the kernel can read

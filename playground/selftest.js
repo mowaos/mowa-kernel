@@ -148,6 +148,7 @@ export async function selftest() {
 
     progress("indexeddb anchors");
     log.push(await indexedDbAnchors());
+    log.push(await indexedDbDecisions());
 
     await post({ ok: true, log, kernel: $("version").textContent });
   } catch (err) {
@@ -223,6 +224,56 @@ async function indexedDbAnchors() {
   check(report.ok && report.anchors.verdict === "ANCHORED", `browser verify: ${JSON.stringify(report.anchors)}`);
   indexedDB.deleteDatabase(name);
   return "indexeddb: v3 database upgraded, anchor imported, exported and verified (ANCHORED)";
+}
+
+// IndexedDbStorage, since 0.10.0: a status change applies only from the status it was
+// decided on (a confirm and a reject at once: exactly one applies), and a flow changed in
+// storage is refused.
+async function indexedDbDecisions() {
+  const host = await import("@mowaos/host-browser");
+  const { loadKernel } = await import("@mowaos/kernel");
+  const kernel = await loadKernel();
+  const name = `mowa-selftest-cas-${Date.now()}`;
+  const storage = new host.IndexedDbStorage(name);
+  const outbox = new host.OutboxDispatcher(storage);
+  outbox.registerHandler("SEND", async () => "AWAIT_CONFIRMATION");
+  const h = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage, outboxDispatcher: outbox });
+  const flow = {
+    id: "IDB_CAS", version: "1", status: "ACTIVE", startNode: "OPEN", startActors: ["SYSTEM"], effectiveFrom: 0, declaredFacts: {},
+    nodes: {
+      OPEN: { id: "OPEN", type: "t", tier: "T1", transitions: { NEXT: { to: "DONE", allowedActors: ["SYSTEM"] } } },
+      DONE: { id: "DONE", type: "t", tier: "T1", terminal: true, onEnter: [{ kind: "SEND" }] },
+    },
+  };
+  const { flowHash } = await h.installFlow(flow);
+  const ev = (id, type, ts) => ({ id, type, source: "selftest", caseId: "C", timestamp: ts, idempotencyKey: id, actor: { type: "SYSTEM", id: "s" }, payload: {} });
+  await h.startSession({ sessionId: "S_CAS", event: ev("e0", "INIT", 1), flowHash, ctx: { asOf: 1 } });
+  const done = await h.advanceSession({ sessionId: "S_CAS", event: ev("e1", "NEXT", 2), ctx: { asOf: 2 } });
+  await outbox.idle();
+  await outbox.dispatchPending();
+  const effectId = done.outbox[0].id;
+  check((await storage.getOutbox(effectId)).status === "AWAIT_CONFIRMATION", "the effect waits for a person");
+
+  check((await storage.updateOutboxStatus(effectId, "REJECTED", {}, "PENDING")) === false, "a compare-and-set from the wrong status is refused");
+  check((await storage.getOutbox(effectId)).status === "AWAIT_CONFIRMATION", "and writes nothing");
+  const results = await Promise.allSettled([outbox.confirmEffect(effectId), outbox.rejectEffect(effectId, "no")]);
+  const won = results.filter((r) => r.status === "fulfilled").length;
+  check(won === 1, `exactly one decision applies (${won})`);
+  const final = (await storage.getOutbox(effectId)).status;
+  check(final === (results[0].status === "fulfilled" ? "DISPATCHED" : "REJECTED"), `the stored status is the winner's (${final})`);
+
+  const swapped = { ...flow, startActors: ["SYSTEM", "AI"] };
+  await storage.saveFlow(flowHash, swapped);
+  const fresh = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage });
+  let refused = false;
+  try {
+    await fresh.startSession({ sessionId: "S_SWAP", event: ev("e2", "INIT", 3), flowHash, ctx: { asOf: 3 } });
+  } catch (err) {
+    refused = err instanceof host.FlowHashMismatchError;
+  }
+  check(refused, "a flow changed in storage is refused");
+  indexedDB.deleteDatabase(name);
+  return "indexeddb: one decision per effect state; a flow changed in storage is refused";
 }
 
 // Changing the hash fires hashchange, which queues the page's work; wait for both.

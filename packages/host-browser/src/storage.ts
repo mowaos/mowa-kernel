@@ -40,6 +40,13 @@ export interface MowaStorage {
   getPendingOutbox(limit?: number, now?: number): Promise<OutboxRecord[]>;
   getOutboxByStatus(status: OutboxStatus, limit?: number): Promise<OutboxRecord[]>;
   getNextDueAt(): Promise<number | null>;
+  /**
+   * Sets an outbox record's status (and the given fields) in one atomic step. With
+   * `expectedStatus`, only if the stored status is still that one: a compare-and-set, so
+   * of two concurrent decisions on one effect (a confirm and a reject) exactly one
+   * applies. Resolves to true if the record was updated; false if it does not exist or
+   * its status was not `expectedStatus` (nothing is written then).
+   */
   updateOutboxStatus(
     outboxId: string,
     status: OutboxStatus,
@@ -49,8 +56,9 @@ export interface MowaStorage {
       lastAttemptAt?: number;
       unhandledSince?: number;
       lastError?: string;
-    }
-  ): Promise<void>;
+    },
+    expectedStatus?: OutboxStatus
+  ): Promise<boolean>;
 
   /** Every committed step of a session, in version order (0, 1, 2, …). */
   getSteps(sessionId: string): Promise<StepRecord[]>;
@@ -209,10 +217,12 @@ export class MemoryStorage implements MowaStorage {
       lastAttemptAt?: number;
       unhandledSince?: number;
       lastError?: string;
-    }
-  ): Promise<void> {
+    },
+    expectedStatus?: OutboxStatus
+  ): Promise<boolean> {
     const record = this.outbox.get(outboxId);
-    if (!record) return;
+    if (!record) return false;
+    if (expectedStatus !== undefined && record.status !== expectedStatus) return false;
 
     record.status = status;
     if (data) {
@@ -232,6 +242,7 @@ export class MemoryStorage implements MowaStorage {
         record.lastError = data.lastError;
       }
     }
+    return true;
   }
 
   async atomicCommit(
@@ -534,17 +545,19 @@ export class IndexedDbStorage implements MowaStorage {
       lastAttemptAt?: number;
       unhandledSince?: number;
       lastError?: string;
-    }
-  ): Promise<void> {
+    },
+    expectedStatus?: OutboxStatus
+  ): Promise<boolean> {
     const db = await this.getDb();
     return new Promise((resolve, reject) => {
+      // One readwrite transaction: the read and the write cannot interleave with another.
       const tx = db.transaction("outbox", "readwrite");
       const store = tx.objectStore("outbox");
       const getReq = store.get(outboxId);
       getReq.onsuccess = () => {
         const record = getReq.result as OutboxRecord | undefined;
-        if (!record) {
-          resolve();
+        if (!record || (expectedStatus !== undefined && record.status !== expectedStatus)) {
+          resolve(false);
           return;
         }
         record.status = status;
@@ -566,7 +579,7 @@ export class IndexedDbStorage implements MowaStorage {
           }
         }
         const putReq = store.put(record);
-        putReq.onsuccess = () => resolve();
+        putReq.onsuccess = () => resolve(true);
         putReq.onerror = () => reject(putReq.error);
       };
       getReq.onerror = () => reject(getReq.error);

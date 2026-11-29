@@ -13,6 +13,20 @@
 import type { MowaStorage } from "./storage.js";
 import type { OutboxRecord } from "./types.js";
 
+/**
+ * An effect's status changed between reading and writing it (for example, a confirm and
+ * a reject at the same moment): the change was not applied.
+ */
+export class OutboxStatusConflictError extends Error {
+  constructor(
+    readonly outboxId: string,
+    readonly expectedStatus: string
+  ) {
+    super(`Effect '${outboxId}' is no longer '${expectedStatus}': another decision was applied first. Nothing was changed.`);
+    this.name = "OutboxStatusConflictError";
+  }
+}
+
 export type EffectExecutionResult =
   | "SUCCESS"
   | "AWAIT_CONFIRMATION" // Action prompt awaiting operator approval (attempts NOT incremented)
@@ -91,9 +105,8 @@ export class OutboxDispatcher {
       );
     }
 
-    await this.storage.updateOutboxStatus(outboxId, "DISPATCHED", {
-      lastAttemptAt: Date.now(),
-    });
+    const applied = await this.storage.updateOutboxStatus(outboxId, "DISPATCHED", { lastAttemptAt: Date.now() }, "AWAIT_CONFIRMATION");
+    if (applied === false) throw new OutboxStatusConflictError(outboxId, "AWAIT_CONFIRMATION");
   }
 
   /**
@@ -110,10 +123,8 @@ export class OutboxDispatcher {
       );
     }
 
-    await this.storage.updateOutboxStatus(outboxId, "REJECTED", {
-      lastAttemptAt: Date.now(),
-      lastError: reason,
-    });
+    const applied = await this.storage.updateOutboxStatus(outboxId, "REJECTED", { lastAttemptAt: Date.now(), lastError: reason }, "AWAIT_CONFIRMATION");
+    if (applied === false) throw new OutboxStatusConflictError(outboxId, "AWAIT_CONFIRMATION");
   }
 
   /**
@@ -131,12 +142,13 @@ export class OutboxDispatcher {
     }
 
     const now = Date.now();
-    await this.storage.updateOutboxStatus(outboxId, "PENDING", {
-      attempts: 0,
-      nextAttemptAt: now,
-      lastError: undefined,
-      unhandledSince: undefined,
-    });
+    const applied = await this.storage.updateOutboxStatus(
+      outboxId,
+      "PENDING",
+      { attempts: 0, nextAttemptAt: now, lastError: undefined, unhandledSince: undefined },
+      "FAILED_DLQ"
+    );
+    if (applied === false) throw new OutboxStatusConflictError(outboxId, "FAILED_DLQ");
   }
 
   /**
@@ -181,13 +193,13 @@ export class OutboxDispatcher {
           await this.storage.updateOutboxStatus(record.outboxId, "FAILED_DLQ", {
             lastAttemptAt: now,
             lastError: `UNHANDLED_EFFECT_KIND: No handler registered for '${record.effect.kind}' within grace period`,
-          });
+          }, "PENDING");
           failed++;
         } else {
           await this.storage.updateOutboxStatus(record.outboxId, "PENDING", {
             nextAttemptAt: now + this.unhandledGraceIntervalMs,
             unhandledSince,
-          });
+          }, "PENDING");
           pending++;
         }
         continue;
@@ -201,13 +213,13 @@ export class OutboxDispatcher {
           // Success: mark DISPATCHED without incrementing retry attempts
           await this.storage.updateOutboxStatus(record.outboxId, "DISPATCHED", {
             lastAttemptAt: Date.now(),
-          });
+          }, "PENDING");
           processed++;
         } else if (result === "AWAIT_CONFIRMATION") {
           // Awaiting operator approval: move to AWAIT_CONFIRMATION, do NOT increment attempts!
           await this.storage.updateOutboxStatus(record.outboxId, "AWAIT_CONFIRMATION", {
             lastAttemptAt: Date.now(),
-          });
+          }, "PENDING");
           pending++;
         } else {
           // Handler explicitly requested RETRY
@@ -217,7 +229,7 @@ export class OutboxDispatcher {
               attempts: nextAttempts,
               lastAttemptAt: Date.now(),
               lastError: `Exceeded max retry attempts (${this.maxAttempts})`,
-            });
+            }, "PENDING");
             failed++;
           } else {
             const delay = this.calculateBackoff(nextAttempts);
@@ -226,7 +238,7 @@ export class OutboxDispatcher {
               nextAttemptAt: Date.now() + delay,
               lastAttemptAt: Date.now(),
               lastError: "Handler requested retry",
-            });
+            }, "PENDING");
             pending++;
           }
         }
@@ -241,7 +253,7 @@ export class OutboxDispatcher {
             attempts: nextAttempts,
             lastAttemptAt: Date.now(),
             lastError: errMsg,
-          });
+          }, "PENDING");
           failed++;
         } else {
           const delay = this.calculateBackoff(nextAttempts);
@@ -250,7 +262,7 @@ export class OutboxDispatcher {
             nextAttemptAt: Date.now() + delay,
             lastAttemptAt: Date.now(),
             lastError: errMsg,
-          });
+          }, "PENDING");
           pending++;
         }
       }

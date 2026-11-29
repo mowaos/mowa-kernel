@@ -127,11 +127,13 @@ export class SqliteStorage implements MowaStorage {
       lastAttemptAt?: number;
       unhandledSince?: number;
       lastError?: string;
-    }
-  ): Promise<void> {
-    this.transaction(() => {
+    },
+    expectedStatus?: OutboxStatus
+  ): Promise<boolean> {
+    return this.transaction(() => {
       const record = parse<OutboxRecord>(this.db.prepare("SELECT json FROM outbox WHERE outbox_id = ?").get(outboxId));
-      if (!record) return;
+      if (!record) return false;
+      if (expectedStatus !== undefined && record.status !== expectedStatus) return false;
       record.status = status;
       if (data) {
         if (data.attempts !== undefined) record.attempts = data.attempts;
@@ -143,6 +145,7 @@ export class SqliteStorage implements MowaStorage {
       this.db
         .prepare("UPDATE outbox SET status = ?, next_attempt_at = ?, json = ? WHERE outbox_id = ?")
         .run(record.status, record.nextAttemptAt, JSON.stringify(record), outboxId);
+      return true;
     });
   }
 

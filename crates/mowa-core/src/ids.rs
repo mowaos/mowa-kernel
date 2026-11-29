@@ -4,27 +4,31 @@
 
 use std::collections::BTreeMap;
 
-use mowa_canon::{canonical_hash, to_value, Value};
+use mowa_canon::{canonical_hash, to_value, CanonError, Value};
 
 use crate::types::CanonicalEvent;
 
 /// Semantic intent hash of an event: `hash({actor, caseId, effectiveAt, payload, source, type})`.
 /// Excludes ephemeral transport identifiers (`id`, `timestamp`, `idempotencyKey`) so that
 /// client retries with newly generated IDs map to the same business intent.
-pub fn intent_hash(event: &CanonicalEvent) -> String {
-    let actor_val = to_value(&event.actor).unwrap_or(Value::Null);
-    let payload_val = to_value(&event.payload).unwrap_or(Value::Null);
+///
+/// Errors if the actor or payload cannot be put in canonical form (a float, or an integer
+/// beyond ±(2^53−1)). Before 0.10.0 such a value hashed as `null`, so two different events
+/// could share an intent hash; validated events never reach that case.
+pub fn intent_hash(event: &CanonicalEvent) -> Result<String, CanonError> {
+    let actor_val = to_value(&event.actor)?;
+    let payload_val = to_value(&event.payload)?;
     let effective_val = event
         .effective_at
         .map_or(Value::Null, |t| Value::Str(t.to_string()));
-    canonical_hash(&obj([
+    Ok(canonical_hash(&obj([
         ("actor", actor_val),
         ("caseId", Value::Str(event.case_id.clone())),
         ("effectiveAt", effective_val),
         ("payload", payload_val),
         ("source", Value::Str(event.source.clone())),
         ("type", Value::Str(event.event_type.clone())),
-    ]))
+    ])))
 }
 
 /// Dedup key for `start`. Pure in `(session_id, event)`: compute it BEFORE calling the

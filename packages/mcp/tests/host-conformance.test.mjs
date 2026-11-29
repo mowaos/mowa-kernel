@@ -38,6 +38,7 @@ hostSuite("SqliteStorage", {
   wasmPkg,
   makeStorage: () => makeStorage(),
   clearSteps: (storage) => dbs.get(storage).exec("DELETE FROM steps"),
+  tamperFlow: (storage, flowHash, flow) => dbs.get(storage).prepare("UPDATE flows SET json = ? WHERE flow_hash = ?").run(JSON.stringify(flow), flowHash),
 });
 
 describe("SqliteStorage only", () => {

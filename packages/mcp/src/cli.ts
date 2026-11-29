@@ -15,12 +15,14 @@
 //
 // Keep the database and the facts file where the agent cannot write (outside its working
 // folder): the agent must not be able to change its own facts or records.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 
 import { AGENT_ACTOR_TYPE, AgentHost } from "./agent-host.js";
 import { McpServer, serveStdio } from "./server.js";
+import { checkPerson, printable, UNATTENDED_ENV } from "./person-check.js";
 import { EXAMPLE_FLOW, runTry } from "./try.js";
 
 const VERSION = "0.9.0";
@@ -42,7 +44,8 @@ Anchors (docs/anchoring.md), for people:
   mowa-mcp anchors import <file> [--trust ...]   store issued anchors; exports then carry them
   mowa-mcp anchors list <caseId>
 
-People (in a terminal):
+People (in an interactive terminal: act as a person, confirm and reject ask you to type
+the case id, so an agent's tool call cannot run them):
   mowa-mcp cases                         list cases
   mowa-mcp show <caseId>                 history, effects, and what people can do
   mowa-mcp act <caseId> <EVENT> --as <ACTOR_TYPE> [--id name] [--payload json] [--expect hash]
@@ -54,7 +57,9 @@ Options:
   --db path      database (default ~/.mowa/mcp.db)
   --facts path   facts the host supplies, as JSON (default ~/.mowa/facts.json, if present;
                  with --example and no facts file, the example's own facts: all checks PASS)
-Keep both where the agent cannot write.`;
+Keep both where the agent cannot write. Safest: run 'serve' as an OS user the agent is not,
+so the agent can reach the server only through its stdio pipe. ${UNATTENDED_ENV}=1 lets scripts
+run the people's commands without a terminal; use it only where no agent has a shell.`;
 
 /** Flags that never take a value, so the next argument stays positional. */
 const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "require-anchor", "help"]);
@@ -104,6 +109,9 @@ async function runtime() {
   return { DatabaseSync, kernel: await loadKernel() };
 }
 
+/** The files the last openHost used, for serve's warnings. */
+const opened: { db?: string; facts?: string } = {};
+
 async function openHost(flags: Record<string, string>, withFlow: boolean): Promise<AgentHost> {
   const { DatabaseSync, kernel } = await runtime();
   const dbPath = resolve(flags.db ?? join(homedir(), ".mowa", "mcp.db"));
@@ -117,13 +125,21 @@ async function openHost(flags: Record<string, string>, withFlow: boolean): Promi
     if (!flags.flow && !flags.example) fail("serve needs --flow flow.json (or --example for the example flow)");
     const flowPath = flags.example ? EXAMPLE_FLOW : resolve(flags.flow);
     if (flags.example && !factsPath) factsPath = join(dirname(EXAMPLE_FLOW), "facts.json");
+    let text = "";
     try {
-      flow = JSON.parse(readFileSync(flowPath, "utf8"));
+      text = readFileSync(flowPath, "utf8");
+      flow = JSON.parse(text);
     } catch (err) {
       fail(`cannot read flow ${flowPath}: ${(err as Error).message}`);
     }
+    // The kernel reads the text itself first: it refuses a key given twice (two
+    // transitions named alike), which JSON.parse would silently collapse to one.
+    const checked = JSON.parse(kernel.loadFlowJson(text)) as { status: string; reason?: string };
+    if (checked.status === "BAD_REQUEST") fail(`flow ${flowPath}: ${checked.reason}`);
     if (flags.example) process.stderr.write(`mowa-mcp: example flow ${flowPath}, facts ${factsPath}\n`);
   }
+  opened.db = dbPath;
+  opened.facts = factsPath;
   try {
     return await AgentHost.open({ db: new DatabaseSync(dbPath), kernel, flow, factsPath });
   } catch (err) {
@@ -166,8 +182,56 @@ function readStdin(): Promise<string> {
   });
 }
 
+/** The case an effect belongs to, after showing the person what the effect is. */
+async function effectCase(host: AgentHost, effectId: string): Promise<string> {
+  const record = await host.storage.getOutbox(effectId);
+  if (!record) fail(`no effect '${printable(effectId)}'`, 1);
+  process.stderr.write(printable(`Effect ${effectId}: ${record.effect.kind} ${JSON.stringify(record.effect.payload ?? {})}, ${record.status}`) + "\n");
+  return record.sessionId;
+}
+
 function print(value: unknown): void {
   process.stdout.write(typeof value === "string" ? value + "\n" : JSON.stringify(value, null, 2) + "\n");
+}
+
+/** Asks on stderr and reads the answer from the terminal, for the people's commands. */
+async function confirmPerson(caseId: string, what: string): Promise<void> {
+  const check = await checkPerson(caseId, what, {
+    isTTY: Boolean(process.stdin.isTTY),
+    env: process.env,
+    warn: (m) => process.stderr.write(`mowa-mcp: ${m}\n`),
+    ask: async (q) => {
+      const rl = createInterface({ input: process.stdin, output: process.stderr });
+      try {
+        return await rl.question(q);
+      } finally {
+        rl.close();
+      }
+    },
+  });
+  if (!check.ok) fail(check.message, 1);
+}
+
+/**
+ * Warns when a file the agent must not change is writable by this OS user
+ * (host-contract.md, section 7): an agent with a shell running as the same user could edit it.
+ */
+function warnIfAgentReachable(what: string, path: string | undefined): void {
+  if (!path || !existsSync(path)) return;
+  let writable = false;
+  try {
+    accessSync(path, constants.W_OK);
+    writable = true;
+  } catch {
+    writable = false;
+  }
+  const own = typeof process.getuid === "function" && statSync(path).uid === process.getuid();
+  if (writable || own) {
+    process.stderr.write(
+      `mowa-mcp: warning: the ${what} ${path} can be changed by this OS user. If the agent runs as this user and has a shell, ` +
+        `it can change it too. Run 'serve' as a user the agent is not (see 'mowa-mcp help').\n`
+    );
+  }
 }
 
 async function main(): Promise<void> {
@@ -250,13 +314,15 @@ async function main(): Promise<void> {
     case "serve": {
       const host = await openHost(flags, true);
       process.stderr.write(`mowa-mcp ${VERSION}: serving on stdio (kernel ${host.kernelVersion()})\n`);
+      warnIfAgentReachable("database", opened.db);
+      if (!flags.example || flags.facts) warnIfAgentReachable("facts file", opened.facts);
       await serveStdio(new McpServer(host, { name: "mowa-mcp", version: VERSION }));
       return;
     }
     case "cases": {
       const host = await openHost(flags, false);
       const cases = host.listCases(Number(flags.limit ?? 50));
-      print(cases.length ? cases.map((c) => `${c.caseId}  ${c.state}  (step ${c.version}, ${c.workflow})`).join("\n") : "No cases.");
+      print(cases.length ? cases.map((c) => printable(`${c.caseId}  ${c.state}  (step ${c.version}, ${c.workflow})`)).join("\n") : "No cases.");
       return;
     }
     case "show": {
@@ -283,7 +349,7 @@ async function main(): Promise<void> {
         lines.push("", "People can:");
         for (const w of people) lines.push(`  mowa-mcp act ${caseId} ${w.event} --as ${w.allowedActors.filter((a) => a !== AGENT_ACTOR_TYPE)[0]}   (→ ${w.to})`);
       }
-      print(lines.join("\n"));
+      print(lines.map(printable).join("\n"));
       return;
     }
     case "act": {
@@ -299,6 +365,8 @@ async function main(): Promise<void> {
         }
       }
       const host = await openHost(flags, false);
+      if (!(await host.storage.getSession(caseId))) fail(`no case '${caseId}'`, 1);
+      await confirmPerson(caseId, `take ${event} as ${flags.as}`);
       const id = flags.id ?? process.env.USER ?? "person";
       const r = await host.propose({ caseId, event, actor: { type: flags.as, id: `person:${id}` }, payload, expect: flags.expect });
       if (!r.ok) fail(`${r.code}: ${r.message}`, 1);
@@ -310,6 +378,7 @@ async function main(): Promise<void> {
     case "confirm": {
       const host = await openHost(flags, false);
       const effectId = rest[0] ?? fail("confirm needs an effect id");
+      await confirmPerson(await effectCase(host, effectId), `confirm effect ${effectId}`);
       try {
         print({ confirmed: true, receipt: await host.confirmEffect(effectId) });
       } catch (err) {
@@ -320,6 +389,7 @@ async function main(): Promise<void> {
     case "reject": {
       const host = await openHost(flags, false);
       const effectId = rest[0] ?? fail("reject needs an effect id");
+      await confirmPerson(await effectCase(host, effectId), `reject effect ${effectId}`);
       try {
         await host.rejectEffect(effectId, flags.reason ?? "Rejected by a person");
         print(`Rejected ${effectId}.`);

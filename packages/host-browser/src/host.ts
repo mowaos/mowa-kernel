@@ -20,6 +20,7 @@ import {
   AnchorImportError,
   type BundleAnchor,
   FlowHandleNotFoundError,
+  FlowHashMismatchError,
   IdempotencyConflictError,
   IncompleteStepHistoryError,
   type CanonicalEvent,
@@ -99,9 +100,12 @@ export class MowaBrowserHost {
       throw new Error(`Flow with hash '${flowHash}' not found in storage.`);
     }
 
-    const { flowHandle } = this.kernel.loadFlow(stored);
-    this.flowHandles.set(flowHash, flowHandle);
-    return flowHandle;
+    const loaded = this.kernel.loadFlow(stored);
+    if (loaded.flowHash !== flowHash) {
+      throw new FlowHashMismatchError(flowHash, loaded.flowHash);
+    }
+    this.flowHandles.set(flowHash, loaded.flowHandle);
+    return loaded.flowHandle;
   }
 
   /**

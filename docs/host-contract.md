@@ -137,6 +137,12 @@ session lock, from its outbox.
   email, submitting to a portal), the handler prepares the action and returns
   `AWAIT_CONFIRMATION`; the action happens only when an operator confirms. This is the
   "pre-fill and confirm" pattern.
+- **One decision per state** (since 0.10.0). Every status change applies only from the
+  status it was decided on: storage compares and sets in one atomic step
+  (`updateOutboxStatus(id, status, data, expectedStatus)`, which resolves to `false` and
+  writes nothing when the stored status differs). So of a confirm and a reject sent at
+  the same moment, exactly one applies, and the other is refused
+  (`OutboxStatusConflictError`).
 - **Failures.** Retries use exponential backoff. After the attempt limit, or if no
   handler is registered for the effect kind within a grace period, the record moves to
   `FAILED_DLQ` for an operator to inspect and requeue.
@@ -258,7 +264,24 @@ that the host and its operator run, not of the kernel alone.
 
 **Remote MCP hosts.** A host that serves MCP over a network MUST take the agent's actor
 from the caller's credential, never from what the client calls itself (`McpServer`'s
-`actor` option, since 0.9.0). It SHOULD pass `@mowaos/mcp/conformance` over its transport.
+`actor` option, since 0.9.0). It SHOULD pass `@mowaos/mcp/conformance` over its transport
+(with `agentBundles: false` if, as rule 7 advises, it keeps full bundles for people).
+
+**Local MCP hosts.** With a local host (`mowa-mcp serve` over stdio) the human side is
+the database, the facts file and the people's commands, so an agent that has a shell and
+runs as the same OS user can reach all three. Run the server as an OS user the agent is
+not, and give the agent only the stdio pipe. Since 0.10.0, `mowa-mcp` also:
+
+- warns, on every `serve`, when its own OS user can change the database or the facts
+  file;
+- runs the commands that record a person's decision (`act` as a person, `confirm`,
+  `reject`) only in an interactive terminal, after the person types the case id back
+  (`MOWA_MCP_UNATTENDED=1` opts out, for scripts where no agent has a shell). This raises
+  the bar; it does not prove a person;
+- records in each decision the SHA-256 of the facts file it read
+  (`contextRefs.factsFile`), so an edited facts file shows in the record;
+- reduces a client's self-declared name to `A-Z a-z 0-9 . _ -` before it becomes part of
+  the actor id, and escapes control characters in what the commands print.
 ## 8. The browser host
 
 `@mowaos/host-browser` implements this contract for browsers and browser extensions:
@@ -269,7 +292,8 @@ from the caller's credential, never from what the client calls itself (`McpServe
 | 3 | `IndexedDbStorage.atomicCommit`: one IndexedDB transaction over the `sessions`, `idempotency`, `audit_log`, `outbox` and `steps` stores, with a version check. `MemoryStorage` does the same in memory for tests |
 | 3 | `WebLocksSessionLock` serialises each session within a browser profile |
 | 4 | Duplicate lookup with intent-hash comparison in `MowaBrowserHost` |
-| 5 | `OutboxDispatcher`: handlers per effect kind, backoff with jitter, dead-letter queue, unhandled-kind grace period, `confirmEffect` / `rejectEffect` / `requeueEffect` |
+| 5 | `OutboxDispatcher`: handlers per effect kind, backoff with jitter, dead-letter queue, unhandled-kind grace period, `confirmEffect` / `rejectEffect` / `requeueEffect`, each a compare-and-set on the status it was decided from |
+| 6 | A flow read back from storage must hash to the key it was stored under; otherwise `FlowHashMismatchError`, and nothing runs (since 0.10.0) |
 | 6 | Flows are stored by hash; every step's inputs and commit in the `steps` store (`getSteps`); `exportVerificationBundle` writes section 6.1's format |
 | 7 | Not built in: the browser host has no agent connection. Code that lets an agent call it must apply section 7, in particular setting the actor and the facts itself |
 
@@ -290,12 +314,15 @@ The host's behaviour is tested by one shared suite, published as
 `@mowaos/host-browser/conformance` (`packages/host-browser/conformance/host-suite.mjs`): atomic commit, refusal of a commit decided
 on a stale session version, serialised concurrent calls, duplicate requests and key
 reuse, guard fallback, outbox states and confirmation, unhandled effect kinds, flow
-handle reloading, step records, replaying an exported bundle to identical commits, and
-importing and exporting anchors. It runs on every storage adapter in this repository: `MemoryStorage`
+handle reloading, step records, replaying an exported bundle to identical commits,
+importing and exporting anchors, compare-and-set status changes (a confirm and a reject
+at once: exactly one applies), and refusing a flow changed in storage. It runs on every storage adapter in this repository: `MemoryStorage`
 (`host-browser`) and `SqliteStorage` (`@mowaos/mcp`, which also tests rollback of a
 commit that fails part-way and reopening a database). `IndexedDbStorage` is tested in
 headless Chrome by the playground's self-test, including the upgrade of a version 3
 database to version 4 (the `anchors` store). A new storage adapter SHOULD pass
-the suite unchanged: `hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps })` registers
-its tests with Node's test runner. A host built some other way SHOULD pass equivalent tests, and MUST
+the suite unchanged: `hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperFlow? })` registers
+its tests with Node's test runner. `tamperFlow(storage, flowHash, flow)` overwrites a
+stored flow behind the storage's own rules, as someone with database access could; a
+storage that keeps a flow's first content passes without it. A host built some other way SHOULD pass equivalent tests, and MUST
 produce commits that verify under hashing-spec.md, section 6.

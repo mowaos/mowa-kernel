@@ -17,6 +17,21 @@ const META_CAPS = "io.modelcontextprotocol/clientCapabilities";
 const META_CLIENT = "io.modelcontextprotocol/clientInfo";
 const META_SERVER = "io.modelcontextprotocol/serverInfo";
 
+/**
+ * A client's self-declared name, made safe for an actor id (`ai:<name>`) and for printing
+ * (host-contract.md, section 7): characters outside A-Z a-z 0-9 . _ - become '-', so a
+ * name cannot carry newlines or control characters into histories. It stays a label the
+ * client chose; it identifies nothing.
+ */
+export function clientName(name: unknown): string {
+  if (typeof name !== "string") return "agent";
+  const safe = name
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 61);
+  return safe || "agent";
+}
+
 const INSTRUCTIONS = `This server runs a workflow on the MO·WA OS kernel. You act as actor type AI.
 - Start a case with mowa_start_case, or find one with mowa_list_cases.
 - mowa_list_actions shows the moves you may propose now, and what waits for a person.
@@ -181,7 +196,7 @@ export class McpServer {
       const requested = params.protocolVersion as string;
       this.legacy = LEGACY_VERSIONS.includes(requested) ? requested : LEGACY_VERSIONS[0];
       const client = params.clientInfo as { name?: string } | undefined;
-      if (client?.name) this.legacyClient = client.name;
+      if (client?.name) this.legacyClient = clientName(client.name);
       return {
         modern: false,
         result: {
@@ -208,8 +223,8 @@ export class McpServer {
         throw new RpcError(-32602, `Missing required _meta field ${META_CAPS}`);
       }
       modern = true;
-      const info = meta[META_CLIENT] as { name?: string } | undefined;
-      client = info?.name ?? "agent";
+      const info = meta[META_CLIENT] as { name?: unknown } | undefined;
+      client = clientName(info?.name);
     } else if (this.legacy) {
       modern = false;
     } else {
