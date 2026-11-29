@@ -4,12 +4,15 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## Unreleased
+## 0.7.0 (2026-11-29)
 
 Anchors: proof that a bundle is complete up to a point in time
-([docs/anchoring.md](docs/anchoring.md)). The kernel crates and every hash formula are
-unchanged; anchors sit outside every hash, and the bundle format stays
-`mowa.verification-bundle/1`.
+([docs/anchoring.md](docs/anchoring.md)). Decisions are unchanged: every `flowHash`,
+`decisionHash`, `factsHash`, identifier and outbox entry is the same as in 0.6.0, and no
+hash formula changed. Anchors sit outside every hash, and the bundle format stays
+`mowa.verification-bundle/1`. As on every release, `kernelVersion` in audit records
+changes (to `0.7.0`), and with it each `resultHash`. Bundles recorded with 0.6.0 verify
+with `npx @mowaos/verify@0.6.0`.
 
 - **New crate `mowa-anchor`:** leaves, the RFC 9162 Merkle tree, inclusion proofs and
   signed checkpoints. Pure: no clock, no I/O, no signing. Ed25519 checks

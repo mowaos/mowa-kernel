@@ -1,6 +1,6 @@
 {
   "name": "@mowaos/mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "description": "MCP server that puts the MO·WA OS kernel in front of an AI agent: the agent proposes, the flow decides, a person approves",
   "author": "Bruce Gardiner (ScrAtcH)",
@@ -24,9 +24,9 @@
     "NOTICE"
   ],
   "dependencies": {
-    "@mowaos/host-browser": "0.6.0",
-    "@mowaos/kernel": "0.6.0",
-    "@mowaos/verify": "0.6.0"
+    "@mowaos/host-browser": "0.7.0",
+    "@mowaos/kernel": "0.7.0",
+    "@mowaos/verify": "0.7.0"
   },
   "scripts": {
     "build": "tsc",
