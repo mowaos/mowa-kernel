@@ -5,7 +5,9 @@
 // Every request is handled on its own (the protocol is stateless). The only thing kept
 // between requests on a stdio process is the legacy handshake, which the specification
 // scopes to the process. Cases are explicit ids the model passes back on each call.
-import { AGENT_ACTOR_TYPE, type AgentHost, type Committed, type Refusal } from "./agent-host.js";
+import type { ActorRef } from "@mowaos/host-browser";
+
+import { AGENT_ACTOR_TYPE, type Committed, type McpHost, type Refusal } from "./agent-host.js";
 import type { StepMeta } from "./sqlite-storage.js";
 
 export const MODERN_VERSIONS = ["2026-07-28"];
@@ -133,10 +135,24 @@ export class McpServer {
   private legacy: string | null = null;
   private legacyClient = "agent";
 
+  private readonly fixedActor: ActorRef | undefined;
+
+  /**
+   * `options.actor` (since 0.9.0) fixes the actor for every call, as a remote server must:
+   * it comes from the caller's credential, and the client's self-declared name is ignored.
+   * It must be of type AI. Without it, the actor is `ai:<client name>`, as before.
+   */
   constructor(
-    private readonly host: AgentHost,
-    private readonly info: ServerInfo
-  ) {}
+    private readonly host: McpHost,
+    private readonly info: ServerInfo,
+    options: { actor?: ActorRef } = {}
+  ) {
+    if (options.actor) {
+      if (options.actor.type !== AGENT_ACTOR_TYPE) throw new Error(`An MCP connection always acts as ${AGENT_ACTOR_TYPE}, not ${options.actor.type}.`);
+      if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(options.actor.id)) throw new Error("The fixed actor id must be 1-64 characters of A-Z a-z 0-9 _ . : -.");
+      this.fixedActor = { type: options.actor.type, id: options.actor.id };
+    }
+  }
 
   private capabilities() {
     return { tools: {}, resources: {} };
@@ -225,7 +241,7 @@ export class McpServer {
         return {
           modern,
           result: {
-            resources: this.host.listCases(50).map((c) => ({
+            resources: (await this.host.listCases(50)).map((c) => ({
               uri: `mowa://case/${c.caseId}`,
               name: c.caseId,
               title: `${c.workflow} · ${c.state}`,
@@ -261,13 +277,13 @@ export class McpServer {
   private async callTool(params: Json, client: string, meta: StepMeta): Promise<Json> {
     const name = params.name;
     const args = (params.arguments ?? {}) as Json;
-    const actor = { type: AGENT_ACTOR_TYPE, id: `ai:${client}`.slice(0, 64) };
+    const actor = this.fixedActor ?? { type: AGENT_ACTOR_TYPE, id: `ai:${client}`.slice(0, 64) };
     const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : undefined);
 
     switch (name) {
       case "mowa_list_cases": {
         const limit = Number.isInteger(args.limit) ? Math.min(200, Math.max(1, args.limit as number)) : 20;
-        const cases = this.host.listCases(limit);
+        const cases = await this.host.listCases(limit);
         return toolResult(cases.length ? `${cases.length} case(s).` : "No cases yet. Start one with mowa_start_case.", { cases });
       }
       case "mowa_start_case":

@@ -255,6 +255,10 @@ The kernel supports the record-keeping and human-oversight duties that rules suc
 the EU AI Act place on high-risk systems; meeting them is a property of the whole system
 that the host and its operator run, not of the kernel alone.
 
+
+**Remote MCP hosts.** A host that serves MCP over a network MUST take the agent's actor
+from the caller's credential, never from what the client calls itself (`McpServer`'s
+`actor` option, since 0.9.0). It SHOULD pass `@mowaos/mcp/conformance` over its transport.
 ## 8. The browser host
 
 `@mowaos/host-browser` implements this contract for browsers and browser extensions:

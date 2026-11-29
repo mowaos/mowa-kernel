@@ -4,6 +4,23 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+What a remote MCP host needs; decisions are unchanged.
+
+- **`McpHost`** in `@mowaos/mcp`: the interface `McpServer` uses (`listCases`, `getCase`,
+  `startCase`, `propose`, `history`, `exportBundle`), so a host on other storage can serve
+  MCP. `AgentHost` implements it unchanged. `McpServer` now awaits `listCases`, which a
+  networked store can't answer synchronously.
+- **A fixed actor:** `new McpServer(host, info, { actor })` records that actor for every
+  call, and ignores the name the client gives itself. A remote server takes it from the
+  caller's credential. It must be of type `AI`. Without the option, the actor is
+  `ai:<client name>`, as before.
+- **`@mowaos/mcp/conformance`:** the protocol tests and the agent rules
+  (host-contract.md, section 7), published to run over any transport through a
+  `send(message)` connection. Hooks let a person act and confirm outside MCP.
+  `mowa-mcp serve` runs it over stdio.
+
 ## 0.8.1 (2026-11-29)
 
 A fix in `@mowaos/host-browser`. Decisions are unchanged: every `flowHash`,

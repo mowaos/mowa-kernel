@@ -107,6 +107,28 @@ export interface Committed {
 }
 
 export const AGENT_ACTOR_TYPE = "AI";
+
+type Awaitable<T> = T | Promise<T>;
+
+export interface CaseSummary {
+  caseId: string;
+  workflow: string;
+  state: string;
+  version: number;
+}
+
+/**
+ * What McpServer needs from a host (since 0.9.0). AgentHost is the local one, on
+ * SQLite; a remote server implements the same methods over its own storage.
+ */
+export interface McpHost {
+  listCases(limit?: number): Awaitable<CaseSummary[]>;
+  getCase(caseId: string, actorType: string): Promise<CaseView | null>;
+  startCase(params: { actor: ActorRef; payload?: unknown; meta?: StepMeta }): Promise<Committed | Refusal>;
+  propose(params: { caseId: string; event: string; actor: ActorRef; payload?: unknown; expect?: string; meta?: StepMeta }): Promise<Committed | Refusal>;
+  history(caseId: string): Promise<{ steps: StepSummary[]; effects: EffectSummary[] } | null>;
+  exportBundle(caseIds: string[]): Promise<VerificationBundle>;
+}
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const MAX_PAYLOAD_BYTES = 16 * 1024;
 
@@ -114,7 +136,7 @@ function flowKinds(flow: FlowDefinition): string[] {
   return Object.values(flow.nodes).flatMap((n) => (n.onEnter ?? []).map((e) => e.kind));
 }
 
-export class AgentHost {
+export class AgentHost implements McpHost {
   readonly storage: SqliteStorage;
   private readonly host: MowaBrowserHost;
   private readonly now: () => number;
@@ -353,7 +375,7 @@ export class AgentHost {
     return { steps, effects };
   }
 
-  listCases(limit = 50): { caseId: string; workflow: string; state: string; version: number }[] {
+  listCases(limit = 50): CaseSummary[] {
     return this.storage.listSessions(limit).map((s) => ({
       caseId: s.id,
       workflow: `${s.workflowId}@${s.workflowVersion}`,

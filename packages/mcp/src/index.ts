@@ -5,6 +5,8 @@ export {
   AgentHost,
   type Action,
   type AgentHostOptions,
+  type CaseSummary,
+  type McpHost,
   type CaseView,
   type Committed,
   type EffectHandler,

@@ -14,10 +14,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./conformance": {
+      "types": "./conformance/mcp-suite.d.ts",
+      "import": "./conformance/mcp-suite.mjs"
     }
   },
   "files": [
     "dist",
+    "conformance",
     "examples",
     "README.md",
     "LICENSE",

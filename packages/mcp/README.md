@@ -163,6 +163,31 @@ const host = await AgentHost.open({
 await serveStdio(new McpServer(host, { name: "my-server", version: "1.0.0" }));
 ```
 
+## Remote hosts (since 0.9.0)
+
+`McpServer` works with any host that implements `McpHost` (`listCases`, `getCase`,
+`startCase`, `propose`, `history`, `exportBundle`). `AgentHost` is the local one, on SQLite.
+
+A remote host fixes the actor from the caller's credential, so a client can't choose its
+identity by naming itself:
+
+```js
+new McpServer(host, { name: "my-server", version: "1.0.0" }, { actor: { type: "AI", id: "ai:agent-1" } });
+```
+
+The actor must be of type `AI`. Without the option, the actor is `ai:<client name>`, as
+before.
+
+**Conformance:** `@mowaos/mcp/conformance` runs the protocol and the host contract's rules
+for agents over any transport. `mowa-mcp serve` passes it over stdio. Run it under
+`node --test`:
+
+```js
+import { mcpSuite, EXAMPLE_FLOW } from "@mowaos/mcp/conformance";
+
+mcpSuite("my server over HTTP", { connect, agentId: "ai:agent-1", setFacts, personAct, personConfirm, exportBundle });
+```
+
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
