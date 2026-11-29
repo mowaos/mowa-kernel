@@ -119,7 +119,7 @@
         "version": 0,
         "createdAt": 1000,
         "updatedAt": 1000,
-        "lastResultHash": "323c464b12d61972524afd97921a7a3a633dd3656017fe3590b21cfac9e980d3"
+        "lastResultHash": "5e70fa5ae861142158c1e6e2f548d1c4586510d83a5aa3812f2debb2fd59cc30"
       },
       "expectedSessionVersion": null,
       "audit": {
@@ -136,7 +136,7 @@
         "workflowId": "example.approval",
         "workflowVersion": "1",
         "flowHash": "d411be2a3130518da01f14b7c9b1a44793ab5f5ec44b042cef87bb064290f373",
-        "kernelVersion": "0.8.0",
+        "kernelVersion": "0.8.1",
         "decisionHash": "967a5d3cd9272dd9c7a78d0d20ede68715f723fcbd820729b4e54d4caab2686f",
         "contextRefs": {},
         "factsHash": "69a5a5c3d4a916b9ca4a56f468daac9848ecb661cf2496a3d422ab79cac086da",
@@ -146,7 +146,7 @@
         },
         "timestamp": 1000,
         "prevResultHash": null,
-        "resultHash": "323c464b12d61972524afd97921a7a3a633dd3656017fe3590b21cfac9e980d3"
+        "resultHash": "5e70fa5ae861142158c1e6e2f548d1c4586510d83a5aa3812f2debb2fd59cc30"
       },
       "dedupKey": "0e96202f4c3d7748456871eb0f62922124bd0345ebb81809707f01f2adec5cd3",
       "outbox": []
@@ -163,7 +163,7 @@
         "version": 1,
         "createdAt": 1000,
         "updatedAt": 2000,
-        "lastResultHash": "ef3cb90d5b8d0c3232bee370d22a4069cbffd863b0e355dfbed7fb03f26a1a2b"
+        "lastResultHash": "3415a59fab2ef41fd311e91db3a7c072b9d601bb7b159ec9246d3b01e87377af"
       },
       "expectedSessionVersion": 0,
       "audit": {
@@ -180,7 +180,7 @@
         "workflowId": "example.approval",
         "workflowVersion": "1",
         "flowHash": "d411be2a3130518da01f14b7c9b1a44793ab5f5ec44b042cef87bb064290f373",
-        "kernelVersion": "0.8.0",
+        "kernelVersion": "0.8.1",
         "decisionHash": "4988cbc2ca1244ae55af0fa4a80eb2321c15f3739f96e741c80e9e1ee8735055",
         "contextRefs": {
           "screeningList": "2026-11-01"
@@ -191,8 +191,8 @@
           "id": "u-1"
         },
         "timestamp": 2000,
-        "prevResultHash": "323c464b12d61972524afd97921a7a3a633dd3656017fe3590b21cfac9e980d3",
-        "resultHash": "ef3cb90d5b8d0c3232bee370d22a4069cbffd863b0e355dfbed7fb03f26a1a2b"
+        "prevResultHash": "5e70fa5ae861142158c1e6e2f548d1c4586510d83a5aa3812f2debb2fd59cc30",
+        "resultHash": "3415a59fab2ef41fd311e91db3a7c072b9d601bb7b159ec9246d3b01e87377af"
       },
       "dedupKey": "f289372b7b72bd4a59aa7e85d5c96566e7b5b49c781c2a1122decbb8a4970452",
       "outbox": [

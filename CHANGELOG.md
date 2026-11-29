@@ -4,7 +4,12 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## Unreleased
+## 0.8.1 (2026-11-29)
+
+A fix in `@mowaos/host-browser`. Decisions are unchanged: every `flowHash`,
+`decisionHash`, `factsHash`, identifier and outbox entry is the same as in 0.8.0. As on
+every release, `kernelVersion` in audit records changes (to `0.8.1`), and with it each
+`resultHash`. Bundles recorded with 0.8.0 verify with `npx @mowaos/verify@0.8.0`.
 
 - **Fixed: `OutboxDispatcher.dispatchPending()` could return without dispatching.** The
   host starts a pass after every commit and doesn't wait for it. A `dispatchPending()`
