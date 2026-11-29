@@ -25,7 +25,7 @@ import { McpServer, serveStdio } from "./server.js";
 import { checkPerson, printable, UNATTENDED_ENV } from "./person-check.js";
 import { EXAMPLE_FLOW, runTry } from "./try.js";
 
-const VERSION = "0.9.0";
+const VERSION = "0.10.0";
 const USAGE = `mowa-mcp ${VERSION}: an MCP server that puts the MO·WA OS kernel in front of an AI agent.
 
 First run (no setup, about a second):

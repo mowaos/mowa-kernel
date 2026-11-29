@@ -4,6 +4,49 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.10.0 (unreleased)
+
+Hardening at the edges of the kernel: who can change an effect's status, a stored flow, or
+a person's decision. Decisions are unchanged: every `flowHash`, `decisionHash`,
+`factsHash`, identifier and outbox entry in the spec vector is the same as in 0.9.0. As on
+every release, `kernelVersion` in audit records changes (to `0.10.0`), and with it each
+`resultHash`. Bundles recorded with 0.9.0 verify with `npx @mowaos/verify@0.9.0`.
+
+**Changes that need action:**
+
+- **Storage adapters:** `MowaStorage.updateOutboxStatus(id, status, data, expectedStatus?)`
+  now takes the status the change is decided from, and resolves to `true` if it applied,
+  `false` if the record is missing or its status differs (then nothing is written). It
+  must be one atomic compare-and-set. The host conformance suite checks this (test 18).
+- **Rust:** `mowa_core::ids::intent_hash` returns `Result<String, CanonError>`. It used to
+  hash an actor or payload it could not serialise as `null`; validated events never hit
+  that case.
+- **Flows given as text** that name a key twice (two transitions with one event name, two
+  nodes with one id) are refused with `BAD_REQUEST`: `loadFlowJson`, and flows inline in a
+  `start` or `advance` request (flow-spec.md, section 9).
+- **`mowa-mcp act` (as a person), `confirm` and `reject`** run only in an interactive
+  terminal, after the case id is typed back. Scripts on a machine where no agent has a shell
+  can set `MOWA_MCP_UNATTENDED=1`.
+- **Local MCP actor ids:** a client's self-declared name is reduced to `A-Z a-z 0-9 . _ -`
+  (other characters become `-`), so `ai:My Agent` is now recorded as
+  `ai:My-Agent`.
+
+**Also:**
+
+- `OutboxDispatcher` makes every status change a compare-and-set, so of a confirm and a
+  reject at the same moment exactly one applies; the other gets
+  `OutboxStatusConflictError`.
+- `MowaBrowserHost` refuses a flow read back from storage that does not hash to its key
+  (`FlowHashMismatchError`), rather than run a substituted flow (conformance test 19, with
+  an optional `tamperFlow` hook). The playground's headless-Chrome self-test checks both on
+  `IndexedDbStorage`.
+- `mowa-mcp serve` warns when its own OS user can change the database or the facts file,
+  and refuses a flow file with a duplicate key. Each local decision records the facts
+  file's SHA-256 in `contextRefs.factsFile`. Printed histories escape control characters.
+  host-contract.md, section 7, describes running the server as an OS user the agent is not.
+- `@mowaos/mcp/conformance` takes `agentBundles: false` for hosts that keep full bundles for
+  people; the suite then checks that the agent's bundle read is refused.
+
 ## 0.9.0 (2026-11-29)
 
 What a remote MCP host needs. Decisions are unchanged: every `flowHash`, `decisionHash`,
