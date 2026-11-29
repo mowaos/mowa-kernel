@@ -33,6 +33,22 @@ const host = new MowaBrowserHost(new WasmKernelBridge(wasm), {
 });
 ```
 
+**Conformance suite** (since 0.8.0): a storage adapter written elsewhere runs the same
+tests as `MemoryStorage` and `SqliteStorage`, under `node --test`:
+
+```js
+import * as lib from "@mowaos/host-browser";
+import { hostSuite } from "@mowaos/host-browser/conformance";
+import { loadKernel } from "@mowaos/kernel";
+
+hostSuite("MyStorage", {
+  lib,
+  wasmPkg: await loadKernel(),
+  makeStorage: () => new MyStorage(),
+  clearSteps: (storage) => storage.deleteAllSteps(), // imitates a host from before 0.5.0
+});
+```
+
 What every host must guarantee is specified in the
 [host contract](../../docs/host-contract.md). Each release attaches the WASM build and its
 SHA-256 checksum. Licensed under Apache-2.0.

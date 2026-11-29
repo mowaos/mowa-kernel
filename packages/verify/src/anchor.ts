@@ -118,6 +118,32 @@ export async function treeRoot(leaves: Uint8Array[]): Promise<Uint8Array> {
   return nodeHash(await treeRoot(leaves.slice(0, k)), await treeRoot(leaves.slice(k)));
 }
 
+/**
+ * The inclusion path of leaf `index` in the tree over `leaves` (leaf bytes, in order),
+ * per RFC 9162, section 2.1.3.1: what an issuer puts in an anchor's `inclusionPath`
+ * (as lowercase hex, see `toHex`). Throws if `index` is outside the tree.
+ */
+export async function inclusionPath(index: number, leaves: Uint8Array[]): Promise<Uint8Array[]> {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= leaves.length) {
+    throw new RangeError(`Leaf index ${index} is outside a tree of ${leaves.length} leaves.`);
+  }
+  const path: Uint8Array[] = [];
+  const walk = async (m: number, part: Uint8Array[]): Promise<void> => {
+    if (part.length <= 1) return;
+    let k = 1;
+    while (k * 2 < part.length) k *= 2;
+    if (m < k) {
+      await walk(m, part.slice(0, k));
+      path.push(await treeRoot(part.slice(k)));
+    } else {
+      await walk(m - k, part.slice(k));
+      path.push(await treeRoot(part.slice(0, k)));
+    }
+  };
+  await walk(index, leaves);
+  return path;
+}
+
 /** RFC 9162, section 2.1.3.2. */
 export async function verifyInclusion(
   index: number,

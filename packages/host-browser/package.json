@@ -11,10 +11,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./conformance": {
+      "types": "./conformance/host-suite.d.ts",
+      "import": "./conformance/host-suite.mjs"
     }
   },
   "files": [
     "dist",
+    "conformance",
     "README.md",
     "LICENSE",
     "NOTICE"

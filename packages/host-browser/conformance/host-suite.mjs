@@ -1,13 +1,20 @@
 /**
  * Host conformance suite: the behaviour every MO·WA host built on MowaBrowserHost must
- * keep, whatever its storage. host.test.mjs runs it on MemoryStorage; @mowaos/mcp runs it
- * on SqliteStorage. A new storage adapter should pass it unchanged (host-contract.md, §9).
+ * keep, whatever its storage (docs/host-contract.md, section 9). Published as
+ * `@mowaos/host-browser/conformance`, so a storage adapter outside this repository runs
+ * exactly the suite that MemoryStorage and SqliteStorage pass. It uses node:test, so it
+ * runs under Node's test runner (`node --test`).
  *
- *   hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps })
- *     lib          the @mowaos/host-browser module the storage was built against
- *     wasmPkg      the kernel's WASM bindings (startJson, advanceJson, kernelVersion)
- *     makeStorage  () => a new, empty MowaStorage (may be async)
- *     clearSteps   (storage) => delete every step record, to imitate an older host
+ *   import * as lib from "@mowaos/host-browser";
+ *   import { hostSuite } from "@mowaos/host-browser/conformance";
+ *   import { loadKernel } from "@mowaos/kernel";
+ *
+ *   hostSuite("MyStorage", {
+ *     lib,                                  // the module your storage was built against
+ *     wasmPkg: await loadKernel(),          // startJson, advanceJson, loadFlowJson, kernelVersion
+ *     makeStorage: () => new MyStorage(),   // a new, empty MowaStorage (may be async)
+ *     clearSteps: (storage) => …,           // delete every step record, to imitate an older host
+ *   });
  */
 
 import assert from "node:assert/strict";

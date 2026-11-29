@@ -14,6 +14,8 @@ import { MowaBrowserHost, WasmKernelBridge, MemoryStorage, OutboxDispatcher } fr
 import {
   canon,
   checkAnchor,
+  inclusionPath,
+  verifyInclusion,
   leafBytes,
   leafHash,
   parseAnchor,
@@ -103,6 +105,23 @@ describe("anchor vectors (docs/vectors/anchor.json)", () => {
     for (let n = 1; n <= leaves.length; n++) {
       assert.equal(toHex(await treeRoot(leaves.slice(0, n))), V.rfc6962CrossCheck.roots[n - 1], `size ${n}`);
     }
+  });
+
+  it("inclusionPath generates the vectors' paths, and every RFC 6962 path verifies", async () => {
+    const leaves = V.entries.map((e) => leafBytes(e.sessionId, e.version, e.resultHash));
+    for (const [i, a] of V.anchors.entries()) {
+      assert.deepEqual((await inclusionPath(i, leaves)).map(toHex), a.inclusionPath, `anchor ${i}`);
+    }
+    const ct = V.rfc6962CrossCheck.leaves.map(unhex);
+    for (let n = 1; n <= ct.length; n++) {
+      const root = await treeRoot(ct.slice(0, n));
+      for (let m = 0; m < n; m++) {
+        const path = await inclusionPath(m, ct.slice(0, n));
+        assert.equal(await verifyInclusion(m, n, await leafHash(ct[m]), path, root), true, `leaf ${m} of ${n}`);
+      }
+    }
+    await assert.rejects(inclusionPath(5, leaves), RangeError);
+    await assert.rejects(inclusionPath(-1, leaves), RangeError);
   });
 
   it("rebuilds the leaves, the root and the checkpoint's signed bytes", async () => {

@@ -282,8 +282,8 @@ Known limits in 0.5.x:
 
 ## 9. Conformance
 
-The host's behaviour is tested by one shared suite,
-`packages/host-browser/tests/host-suite.mjs`: atomic commit, refusal of a commit decided
+The host's behaviour is tested by one shared suite, published as
+`@mowaos/host-browser/conformance` (`packages/host-browser/conformance/host-suite.mjs`): atomic commit, refusal of a commit decided
 on a stale session version, serialised concurrent calls, duplicate requests and key
 reuse, guard fallback, outbox states and confirmation, unhandled effect kinds, flow
 handle reloading, step records, replaying an exported bundle to identical commits, and
@@ -292,5 +292,6 @@ importing and exporting anchors. It runs on every storage adapter in this reposi
 commit that fails part-way and reopening a database). `IndexedDbStorage` is tested in
 headless Chrome by the playground's self-test, including the upgrade of a version 3
 database to version 4 (the `anchors` store). A new storage adapter SHOULD pass
-the suite unchanged. A host built some other way SHOULD pass equivalent tests, and MUST
+the suite unchanged: `hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps })` registers
+its tests with Node's test runner. A host built some other way SHOULD pass equivalent tests, and MUST
 produce commits that verify under hashing-spec.md, section 6.

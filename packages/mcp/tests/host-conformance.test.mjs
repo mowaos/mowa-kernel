@@ -1,4 +1,4 @@
-// The shared host conformance suite (packages/host-browser/tests/host-suite.mjs) on
+// The published host conformance suite (@mowaos/host-browser/conformance) on
 // SqliteStorage, plus what only a database file can show: a commit that fails part-way
 // leaves nothing behind, and a closed database reopens with every case intact.
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import * as lib from "@mowaos/host-browser";
-import { hostSuite } from "../../host-browser/tests/host-suite.mjs";
+import { hostSuite } from "@mowaos/host-browser/conformance";
 import { SqliteStorage } from "../dist/index.js";
 
 // Same filter as the CLI: node:sqlite's "experimental" warning is noise in the test log.

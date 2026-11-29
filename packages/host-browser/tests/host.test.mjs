@@ -1,9 +1,10 @@
-// @mowaos/host-browser on MemoryStorage. The suite itself is in host-suite.mjs, shared
-// with every other storage adapter (@mowaos/mcp runs it on SqliteStorage).
+// @mowaos/host-browser on MemoryStorage. The suite itself is the published
+// @mowaos/host-browser/conformance (conformance/host-suite.mjs), shared with every other
+// storage adapter (@mowaos/mcp runs it on SqliteStorage).
 import { createRequire } from "node:module";
 
 import * as lib from "../dist/index.js";
-import { hostSuite } from "./host-suite.mjs";
+import { hostSuite } from "../conformance/host-suite.mjs";
 
 const require = createRequire(import.meta.url);
 

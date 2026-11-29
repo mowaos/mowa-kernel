@@ -4,6 +4,20 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+Two additions for code built on the packages; decisions are unchanged.
+
+- **`@mowaos/host-browser/conformance`:** the shared host conformance suite is now
+  published, with TypeScript types. A storage adapter outside this repository runs
+  exactly the tests that `MemoryStorage` and `SqliteStorage` pass:
+  `hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps })` under `node --test`.
+  `@mowaos/mcp`'s tests now import it by package name.
+- **`inclusionPath(index, leaves)`** in `@mowaos/verify`: the inclusion path of a leaf
+  (RFC 9162, section 2.1.3.1), for anchor issuers. With `leafBytes`, `leafHash` and
+  `treeRoot`, everything an issuer needs besides signing comes from the one JavaScript
+  implementation. It reproduces every path in `docs/vectors/anchor.json`.
+
 ## 0.7.0 (2026-11-29)
 
 Anchors: proof that a bundle is complete up to a point in time

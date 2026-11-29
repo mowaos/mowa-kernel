@@ -222,8 +222,9 @@ without anchors, checked without options, `ok` is unchanged.
 | Issuing: batching, signing, key custody and rotation, the append-only log, refusing a second history | An issuing service, not part of this repository | — |
 
 The kernel crates are unchanged. They gain no clock, no signing and no new dependency.
-Anyone may run an issuer, since the format is public. Checking anchors never needs an
-account.
+Anyone may run an issuer, since the format is public. `@mowaos/verify` exports the parts an
+issuer needs besides signing: `leafBytes`, `leafHash`, `treeRoot` and `inclusionPath`
+(since 0.8.0). Checking anchors never needs an account.
 
 **What a host checks when it stores an anchor.** `importAnchors` checks the shape (step
 0), and that the session and the step at `version` exist with the same `resultHash`
