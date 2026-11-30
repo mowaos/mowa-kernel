@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.10.1 (unreleased)
+## 0.10.1 (2026-11-30)
 
 Who acted, and what a PASS shows. Decisions are unchanged: every `flowHash`,
 `decisionHash`, `factsHash`, identifier and outbox entry in the spec vector is the same as
