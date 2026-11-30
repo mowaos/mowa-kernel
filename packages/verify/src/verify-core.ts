@@ -1,4 +1,5 @@
 import { evaluateAnchors, type AnchorOptions } from "./anchor-report.js";
+import { evaluatePeople, type PersonOptions } from "./person.js";
 import {
   effectIdOf,
   expectedHashes,
@@ -117,14 +118,17 @@ function checkPureJsHashes(
 export async function verifyBundleWith(
   bundleInput: unknown,
   wasm: WasmBindings,
-  anchorOptions: AnchorOptions = {}
+  options: AnchorOptions & PersonOptions = {}
 ): Promise<VerifyReport> {
   const integrity = await verifyIntegrity(bundleInput, wasm);
-  const anchors = await evaluateAnchors(isPlainObject(bundleInput) ? bundleInput : {}, anchorOptions);
+  const bundle = isPlainObject(bundleInput) ? bundleInput : {};
+  const anchors = await evaluateAnchors(bundle, options);
+  const people = await evaluatePeople(bundle, options);
   return {
     ...integrity,
-    ok: integrity.integrityOk && anchors.ok,
+    ok: integrity.integrityOk && anchors.ok && people.ok,
     anchors,
+    people,
   };
 }
 
@@ -132,7 +136,7 @@ export async function verifyBundleWith(
 async function verifyIntegrity(
   bundleInput: unknown,
   wasm: WasmBindings
-): Promise<Omit<VerifyReport, "ok" | "anchors">> {
+): Promise<Omit<VerifyReport, "ok" | "anchors" | "people">> {
   const verifierKernelVersion = wasm.kernelVersion();
   const errors: VerificationFailure[] = [];
 

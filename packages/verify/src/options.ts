@@ -12,11 +12,26 @@ export function parseTrustSpec(line: string): [origin: string, publicKey: string
 
 /** The entries of a trust file: one per line; blank lines and lines starting with # are skipped. */
 export function parseTrustFile(text: string): [origin: string, publicKey: string][] {
+  return lines(text).map(parseTrustSpec);
+}
+
+/** One `<actor id>=<base64 key>` entry, such as `person:alice=MCow…`. */
+export function parsePeopleSpec(line: string): [actorId: string, publicKey: string] {
+  const at = line.indexOf("=");
+  if (at <= 0) throw new Error(`--people expects <actor id>=<base64 key> or a file of them, got '${line}'.`);
+  return [line.slice(0, at), line.slice(at + 1)];
+}
+
+/** The entries of a people file, one per line, as in a trust file. */
+export function parsePeopleFile(text: string): [actorId: string, publicKey: string][] {
+  return lines(text).map(parsePeopleSpec);
+}
+
+function lines(text: string): string[] {
   return text
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"))
-    .map(parseTrustSpec);
+    .filter((l) => l && !l.startsWith("#"));
 }
 
 /** `<whole number><s|m|h|d>`, such as 30d, in milliseconds. */

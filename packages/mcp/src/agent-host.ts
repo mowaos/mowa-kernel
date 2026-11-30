@@ -28,7 +28,17 @@ import {
   type WorkflowSession,
 } from "@mowaos/host-browser";
 
-import { SqliteStorage, type StepMeta } from "./sqlite-storage.js";
+import {
+  checkPersonSignature,
+  effectDecisionMessage,
+  PERSON_KEY_REF,
+  PERSON_SIG_REF,
+  personSignatureMessage,
+  type PersonKey,
+} from "@mowaos/verify";
+
+import type { PersonSigner } from "./person-key.js";
+import { SqliteStorage, type EffectSignature, type StepMeta } from "./sqlite-storage.js";
 
 /** Proof that an effect was decided by the kernel: hand it to whatever carries the effect out. */
 export interface EffectReceipt {
@@ -54,6 +64,11 @@ export interface AgentHostOptions {
   effects?: Record<string, EffectHandler>;
   now?: () => number;
   newId?: () => string;
+  /**
+   * The people file's keys (docs/person-signatures.md). When given, every step by a
+   * person, and every confirm and reject, must be signed by a key listed for them.
+   */
+  people?: PersonKey[];
 }
 
 export interface Refusal {
@@ -265,6 +280,8 @@ export class AgentHost implements McpHost {
     payload?: unknown;
     expect?: string;
     meta?: StepMeta;
+    /** A person's key, to sign the step (docs/person-signatures.md). Never an agent's. */
+    signer?: PersonSigner;
   }): Promise<Committed | Refusal> {
     if (!ID.test(params.caseId)) return { ok: false, code: "BAD_REQUEST", message: "caseId is not a valid case id." };
     if (!ID.test(params.event)) return { ok: false, code: "BAD_REQUEST", message: "event must be an event name, such as APPROVE." };
@@ -289,17 +306,82 @@ export class AgentHost implements McpHost {
       return { ok: false, code: "HOST_FACTS_INVALID", message: (err as Error).message, current };
     }
     const event = this.makeEvent(params.caseId, params.event, params.actor, payload.value);
+    const contextRefs: Record<string, string> = factsRef ? { factsFile: factsRef } : {};
+    const signed = await this.signStep(event, params.actor, params.signer);
+    if (!signed.ok) return { ...signed, current };
+    Object.assign(contextRefs, signed.refs);
     try {
       const commit = await this.host.advanceSession({
         sessionId: params.caseId,
         event,
         facts: { facts },
-        ctx: { asOf: event.timestamp, contextRefs: factsRef ? { factsFile: factsRef } : {} },
+        ctx: { asOf: event.timestamp, contextRefs },
       });
       return this.committed(commit, params.actor.type, params.meta);
     } catch (err) {
       return this.refusal(err, current);
     }
+  }
+
+  /**
+   * The step's signature refs, checked against the people file. An agent's step is never
+   * signed. With a people file, a person's step must be signed by a key listed for them.
+   */
+  private async signStep(
+    event: Record<string, unknown>,
+    actor: ActorRef,
+    signer?: PersonSigner
+  ): Promise<{ ok: true; refs: Record<string, string> } | Refusal> {
+    if (actor.type === AGENT_ACTOR_TYPE) {
+      if (signer) return { ok: false, code: "BAD_REQUEST", message: "An agent's step is never signed with a person's key." };
+      return { ok: true, refs: {} };
+    }
+    if (!signer) {
+      if (this.options.people) {
+        return { ok: false, code: "PERSON_SIGNATURE_REQUIRED", message: "This host needs a person's step signed with their key (--key). Nothing was recorded." };
+      }
+      return { ok: true, refs: {} };
+    }
+    if (signer.actorId !== actor.id) {
+      return { ok: false, code: "BAD_REQUEST", message: `The key is for ${signer.actorId}, not ${actor.id}.` };
+    }
+    const message = personSignatureMessage(event);
+    const signature = signer.sign(message);
+    const check = await this.checkSigner(signer, message, signature);
+    if (!check.ok) return check;
+    return { ok: true, refs: { [PERSON_KEY_REF]: signer.keyId, [PERSON_SIG_REF]: signature } };
+  }
+
+  /** With a people file: the key must be listed for the signer's actor id, and the signature valid. */
+  private async checkSigner(signer: PersonSigner, message: Uint8Array, signature: string): Promise<{ ok: true } | Refusal> {
+    const people = this.options.people;
+    if (!people) return { ok: true };
+    const key = people.find((k) => k.keyId === signer.keyId && k.actorId === signer.actorId);
+    if (!key) {
+      return { ok: false, code: "PERSON_KEY_UNTRUSTED", message: `The key ${signer.keyId.slice(0, 8)}… is not in this host's people file for ${signer.actorId}. Nothing was recorded.` };
+    }
+    if (!(await checkPersonSignature(key, message, signature))) {
+      return { ok: false, code: "PERSON_SIGNATURE_INVALID", message: "The signature does not verify. Nothing was recorded." };
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Signs and checks a person's confirm or reject. Throws if refused; the caller keeps the
+   * signature once the decision applied.
+   */
+  private async signEffectDecision(effectId: string, decision: "CONFIRM" | "REJECT", signer?: PersonSigner): Promise<EffectSignature | null> {
+    if (!signer) {
+      if (this.options.people) throw new Error("PERSON_SIGNATURE_REQUIRED: this host needs a confirm or reject signed with the person's key (--key).");
+      return null;
+    }
+    const record = await this.storage.getOutbox(effectId);
+    if (!record) throw new Error(`No effect '${effectId}'.`);
+    const message = effectDecisionMessage(effectId, decision, record.transitionId);
+    const signature = signer.sign(message);
+    const check = await this.checkSigner(signer, message, signature);
+    if (!check.ok) throw new Error(`${check.code}: ${check.message}`);
+    return { effectId, decision, actorId: signer.actorId, keyId: signer.keyId, signature, at: this.now() };
   }
 
   private async committed(commit: Commit, actorType: string, meta?: StepMeta): Promise<Committed> {
@@ -411,14 +493,18 @@ export class AgentHost implements McpHost {
   }
 
   /** A person confirms an effect that waits for them. Returns its receipt. */
-  async confirmEffect(effectId: string): Promise<EffectReceipt> {
+  async confirmEffect(effectId: string, signer?: PersonSigner): Promise<EffectReceipt> {
+    const signature = await this.signEffectDecision(effectId, "CONFIRM", signer);
     await this.host.confirmEffect(effectId);
+    if (signature) this.storage.saveEffectSignature(signature);
     const record = await this.storage.getOutbox(effectId);
     return this.receipt(record as OutboxRecord);
   }
 
-  async rejectEffect(effectId: string, reason: string): Promise<void> {
+  async rejectEffect(effectId: string, reason: string, signer?: PersonSigner): Promise<void> {
+    const signature = await this.signEffectDecision(effectId, "REJECT", signer);
     await this.host.rejectEffect(effectId, reason);
+    if (signature) this.storage.saveEffectSignature(signature);
   }
 
   async exportBundle(caseIds: string[]): Promise<VerificationBundle> {

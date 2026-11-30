@@ -13,6 +13,8 @@ A PASS proves that every recorded decision follows from its recorded inputs, and
 
 - **Same kernel version.** Replay needs the kernel version the bundle was recorded with. A bundle from another version fails with a `kernelVersion` error; use the matching `@mowaos/verify` release, or pass `--wasm`. For example, a bundle with `"kernelVersion": "0.5.0"` verifies with `npx @mowaos/verify@0.5.0 bundle.json`.
 - **Lifecycle changes are fine.** `status`, `effectiveFrom` and `effectiveTo` are not part of `flowHash`, so a flow deprecated after its sessions ran still verifies.
+- **The top line says which.** Since 0.10.1 it reads `PASS (internal consistency only)` when no step is covered by a trusted anchor, `PASS (anchored in part)` when some are, and plain `PASS` only when every step is.
+- **Who acted needs signatures.** A step's actor is as the host recorded it, unless the person signed the step and you check it with `--people` (below).
 - **Completeness needs an anchor.** A bundle is self-contained. Someone holding it can drop its latest steps, or build a whole new history from scratch, and it will still verify. To prove a bundle is complete and original, check an anchor (below), or compare its final `resultHash` with a copy held elsewhere, such as a signed receipt or the counterparty's record.
 
 ## Anchors (since 0.7.0)
@@ -20,7 +22,8 @@ A PASS proves that every recorded decision follows from its recorded inputs, and
 An anchor proves that an issuer was shown a session's history up to one step, no later than a given time ([docs/anchoring.md](https://github.com/mowaos/mowa-kernel/blob/main/docs/anchoring.md)). A bundle that was cut short below an anchor, or rebuilt, fails it. Anchoring is reported **separately** from integrity:
 
 ```
-PASS: 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.7.0).
+PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.10.1).
+  Steps not covered by a trusted anchor show internal consistency only.
   - case-alpha: 7 steps (v6, resultHash …)
 ANCHORED
   - case-alpha: complete up to step 4, as of 2026-12-03T10:00:00Z (example.org/log-1); steps 5–6 not anchored yet
@@ -43,6 +46,20 @@ npx @mowaos/verify bundle.json --trust trusted-keys.txt --require-anchor --max-a
 - Anchors not signed by a key you trust are listed and ignored. Without `--trust`, anchors are reported as `NOT CHECKED`.
 - It proves completeness up to the anchored step. It does not prove that the facts were true.
 
+## Person signatures (since 0.10.1)
+
+A person can sign the steps they take with their own Ed25519 key; the signature travels in the step's `contextRefs` ([docs/person-signatures.md](https://github.com/mowaos/mowa-kernel/blob/main/docs/person-signatures.md)). Give the verifier the keys you trust, each bound to one person:
+
+```bash
+# One <actor id>=<base64 key> per line, or repeat --people person:alice=<key>
+npx @mowaos/verify bundle.json --people people.keys
+
+# Fail unless every step by a person (actor id person:…) is signed by a key trusted for them
+npx @mowaos/verify bundle.json --people people.keys --require-person-signatures
+```
+
+The report adds a line: `PEOPLE SIGNED`, `PEOPLE UNSIGNED`, `PEOPLE NOT CHECKED` or `PEOPLE FAIL`. A signature by a key you did not give is not evidence, and not a failure; a signature by a trusted key that does not verify fails the bundle.
+
 ## CLI Usage
 
 ```bash
@@ -62,7 +79,7 @@ npx @mowaos/verify bundle.json --wasm ./path/to/mowa_wasm.js
 ### Exit Codes
 
 - `0` — All flows, sessions, steps, chain links, and hashes verified, no anchor failed, and any anchor requirement is met.
-- `1` — Verification failed (reports exact `sessionId`, step `version`, and mismatch), an anchor failed, or a required anchor is missing.
+- `1` — Verification failed (reports exact `sessionId`, step `version`, and mismatch), an anchor or a person signature failed, or a required anchor or signature is missing.
 - `2` — Invalid CLI arguments, unreadable file, or malformed bundle JSON.
 
 ## Programmatic Usage

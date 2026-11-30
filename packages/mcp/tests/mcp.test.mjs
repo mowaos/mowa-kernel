@@ -215,6 +215,113 @@ describe("a person's decision needs a person at a terminal; stored text cannot f
   });
 });
 
+describe("person keys: signed steps and effect decisions (since 0.10.1)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mowa-mcp-keys-"));
+  const db = join(dir, "case.db");
+  const facts = join(dir, "facts.json");
+  const peopleFile = join(dir, "people.keys");
+  const aliceKey = join(dir, "alice.json");
+  const bobKey = join(dir, "bob.json");
+  const PASS_A = "alice passphrase, test only";
+  const PASS_B = "bob passphrase, test only";
+  writeFileSync(facts, JSON.stringify({ "policy:allowlist": "PASS", "policy:budget": "PASS" }));
+  const cmd = (args, { pass, env = {} } = {}) =>
+    spawnSync(process.execPath, [cli, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, MOWA_MCP_UNATTENDED: "1", MOWA_PERSON_KEY_PASSPHRASE: pass ?? "", ...env },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  const onCase = (args) => [...args, "--db", db, "--facts", facts, "--people", peopleFile];
+  let server;
+  let caseId;
+  before(async () => {
+    let r = cmd(["person-key", "create", "--id", "alice", "--out", aliceKey], { pass: PASS_A });
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(peopleFile, `# who may sign on this host\n${r.stdout}`);
+    r = cmd(["person-key", "create", "--id", "bob", "--out", bobKey], { pass: PASS_B });
+    assert.equal(r.status, 0, r.stderr);
+    server = startServer(["--flow", flowPath, "--facts", facts, "--db", db]);
+    caseId = (await server.call("mowa_start_case")).structuredContent.case.caseId;
+    await server.call("mowa_propose", { caseId, event: "PROPOSE_TOOL_CALL" });
+  });
+  after(() => server.close());
+
+  it("person-key create writes a private, encrypted key once, and prints the people-file line", async () => {
+    const { statSync } = await import("node:fs");
+    assert.equal(statSync(aliceKey).mode & 0o777, 0o600);
+    const file = JSON.parse(readFileSync(aliceKey, "utf8"));
+    assert.equal(file.type, "mowa.person-key/1");
+    assert.equal(file.actorId, "person:alice");
+    assert.ok(!readFileSync(aliceKey, "utf8").includes("PRIVATE KEY"), "no plain private key in the file");
+    assert.match(readFileSync(peopleFile, "utf8"), /^person:alice=[A-Za-z0-9+/]{43}=$/m);
+    assert.equal(cmd(["person-key", "show", "--key", aliceKey]).stdout.trim(), `person:alice=${file.publicKey}`);
+    let r = cmd(["person-key", "create", "--id", "alice", "--out", aliceKey], { pass: PASS_A });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /never overwritten/);
+    r = cmd(["person-key", "create", "--id", "carol", "--out", join(dir, "carol.json")], { pass: "short" });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /at least 12 characters/);
+  });
+
+  it("with a people file, a person's step is refused unless signed by a listed key with its passphrase", () => {
+    const before = cmd(["show", caseId, "--db", db]).stdout;
+    const refusals = [
+      [onCase(["act", caseId, "APPROVE_CALL", "--as", "HUMAN", "--id", "alice"]), {}, /must be signed with your key/],
+      [onCase(["act", caseId, "APPROVE_CALL", "--as", "HUMAN", "--key", aliceKey]), { pass: "the wrong passphrase" }, /wrong passphrase/],
+      [onCase(["act", caseId, "APPROVE_CALL", "--as", "HUMAN", "--key", bobKey]), { pass: PASS_B }, /PERSON_KEY_UNTRUSTED/],
+      [onCase(["act", caseId, "APPROVE_CALL", "--as", "HUMAN", "--key", aliceKey, "--id", "mallory"]), { pass: PASS_A }, /key is for person:alice/],
+      [onCase(["act", caseId, "APPROVE_CALL", "--as", "HUMAN", "--key", aliceKey]), { pass: PASS_A, env: { MOWA_MCP_UNATTENDED: "" } }, /typed in an interactive terminal/],
+    ];
+    for (const [args, opts, why] of refusals) {
+      const r = cmd(args, opts);
+      assert.equal(r.status === 0, false, `${args.join(" ")}: ${r.stdout}`);
+      assert.match(r.stderr, why);
+    }
+    assert.equal(cmd(["show", caseId, "--db", db]).stdout, before, "nothing was recorded");
+  });
+
+  it("a signed step and a signed confirm; the export verifies with --require-person-signatures", async () => {
+    let r = cmd(onCase(["act", caseId, "APPROVE_CALL", "--as", "HUMAN", "--key", aliceKey]), { pass: PASS_A });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Recorded step 2: APPROVE_CALL, proposed → executed, signed by person:alice/);
+    const effectId = r.stdout.match(/effect (\S+) call_tool: AWAIT_CONFIRMATION/)[1];
+
+    r = cmd(onCase(["confirm", effectId]));
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /must be signed with your key/);
+    r = cmd(onCase(["confirm", effectId, "--key", bobKey]), { pass: PASS_B });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /PERSON_KEY_UNTRUSTED/);
+    r = cmd(onCase(["confirm", effectId, "--key", aliceKey]), { pass: PASS_A });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).signedBy, "person:alice");
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const rows = new DatabaseSync(db).prepare("SELECT json FROM effect_signatures").all().map((x) => JSON.parse(x.json));
+    assert.equal(rows.length, 1, "only the confirm that applied is kept");
+    const verify = await import("@mowaos/verify");
+    const [[actorId, pub]] = verify.parsePeopleFile(readFileSync(peopleFile, "utf8"));
+    const key = await verify.personKey(actorId, pub);
+    const out = join(dir, "bundle.json");
+    cmd(["export", caseId, "--out", out, "--db", db]);
+    const bundle = JSON.parse(readFileSync(out, "utf8"));
+    const transitionId = bundle.sessions[0].steps[2].commit.audit.transitionId;
+    assert.equal(await verify.checkPersonSignature(key, verify.effectDecisionMessage(effectId, "CONFIRM", transitionId), rows[0].signature), true);
+
+    const signedStep = bundle.sessions[0].steps[2];
+    assert.equal(signedStep.event.actor.id, "person:alice");
+    assert.equal(signedStep.ctx.contextRefs.personKey, key.keyId);
+    r = cmd(["verify", out, "--people", peopleFile, "--require-person-signatures"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^PEOPLE SIGNED \(required\): 1 step\(s\) by people/m);
+  });
+
+  it("an agent's step is never signed, and an agent cannot pass a person's key over MCP", async () => {
+    const tools = (await server.send("tools/list", { _meta: META })).result.tools;
+    for (const t of tools) assert.ok(!JSON.stringify(t.inputSchema).includes("signer") && !JSON.stringify(t.inputSchema).includes("key\""), `${t.name} takes no key`);
+  });
+});
+
 describe("McpServer with a fixed actor (since 0.9.0)", () => {
   it("records the host's actor, ignoring the client's self-declared name; refuses a non-AI actor", async () => {
     const emit = process.emitWarning;
@@ -304,7 +411,7 @@ describe("first run: try, verify, serve --example", () => {
 
     const ok = run(["verify", bundle]);
     assert.equal(ok.code, 0);
-    assert.match(ok.stdout, /^PASS: 1 session\(s\), 5 step\(s\), 1 flow\(s\) verified/);
+    assert.match(ok.stdout, /^PASS \(internal consistency only\): 1 session\(s\), 5 step\(s\), 1 flow\(s\) verified/);
     const bad = run(["verify", edited]);
     assert.equal(bad.code, 1);
     assert.match(bad.stderr, /^FAIL: \d+ verification error\(s\) found\./);

@@ -38,7 +38,21 @@ CREATE TABLE IF NOT EXISTS step_meta (transition_id TEXT PRIMARY KEY, json TEXT 
 CREATE TABLE IF NOT EXISTS anchors (
   anchor_key TEXT PRIMARY KEY, session_id TEXT NOT NULL, version INTEGER NOT NULL, time INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS anchors_by_session ON anchors (session_id, version, time);
+CREATE TABLE IF NOT EXISTS effect_signatures (
+  effect_id TEXT NOT NULL, decision TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS effect_signatures_by_effect ON effect_signatures (effect_id, at);
 `;
+
+/** A person's signed confirm or reject of an effect (docs/person-signatures.md, section 4). */
+export interface EffectSignature {
+  effectId: string;
+  decision: "CONFIRM" | "REJECT";
+  actorId: string;
+  keyId: string;
+  /** Base64 Ed25519 signature of effectDecisionMessage(effectId, decision, transitionId). */
+  signature: string;
+  at: number;
+}
 
 /** Host-side metadata for a step. Never hashed; for tracing and display only. */
 export interface StepMeta {
@@ -257,6 +271,19 @@ export class SqliteStorage implements MowaStorage {
     this.db
       .prepare("INSERT OR REPLACE INTO step_meta (transition_id, json) VALUES (?, ?)")
       .run(transitionId, JSON.stringify(meta));
+  }
+
+  saveEffectSignature(sig: EffectSignature): void {
+    this.db
+      .prepare("INSERT INTO effect_signatures (effect_id, decision, at, json) VALUES (?, ?, ?, ?)")
+      .run(sig.effectId, sig.decision, sig.at, JSON.stringify(sig));
+  }
+
+  effectSignatures(effectId: string): EffectSignature[] {
+    return this.db
+      .prepare("SELECT json FROM effect_signatures WHERE effect_id = ? ORDER BY at")
+      .all(effectId)
+      .map((r) => JSON.parse(r.json as string) as EffectSignature);
   }
 
   getStepMeta(transitionId: string): StepMeta | null {

@@ -132,7 +132,7 @@ export async function runTry(options: TryOptions): Promise<number> {
   }
   const report = await verifyBundle(bundle);
   check(report.ok, `the bundle should verify: ${JSON.stringify(report.errors)}`);
-  await say("audit", `${green("PASS")}: ${report.totalStepsVerified} steps replayed on the kernel, every hash recomputed independently`);
+  await say("audit", `${green("PASS")}: ${report.totalStepsVerified} steps replayed on the kernel, every hash recomputed independently ${dim("(internal consistency: this run has no anchor)")}`);
 
   const forged = structuredClone(bundle);
   (forged.sessions[0].steps[1].facts as { facts: Record<string, string> }).facts["policy:budget"] = "PASS";

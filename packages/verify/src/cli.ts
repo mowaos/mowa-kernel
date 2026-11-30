@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
 import { trustedKey, type TrustedKey } from "./anchor.js";
+import { personKey, type PersonKey } from "./person.js";
 import { formatReport } from "./format.js";
-import { parseDuration, parseTrustFile, parseTrustSpec } from "./options.js";
+import { parseDuration, parsePeopleFile, parsePeopleSpec, parseTrustFile, parseTrustSpec } from "./options.js";
 import { verifyBundle } from "./verify.js";
 
 function usage(): void {
@@ -15,9 +16,15 @@ function usage(): void {
       "  --trust <file>              Trust the keys listed in a file, one <origin>=<key> per line",
       "  --require-anchor[=final]    Fail unless every session is anchored (=final: at its last step)",
       "  --max-anchor-age <n><s|m|h|d>  With --require-anchor: fail if a session's newest anchor is older",
+      "  --people <id>=<key>         Trust a person's Ed25519 key (base64), e.g. person:alice=<key>; repeatable",
+      "  --people <file>             Trust the keys listed in a file, one <id>=<key> per line",
+      "  --require-person-signatures Fail unless every step by a person (person:…) is signed by their key",
       "  --wasm <path>               Path to a custom mowa_wasm.js module",
       "  --json                      Print machine-readable JSON verification report",
       "  -h, --help                  Show this help message",
+      "",
+      "Without a trusted anchor, a PASS shows internal consistency only: not when the record was",
+      "made, nor that it was not rewritten. Without --people, it does not show who acted.",
       "",
       "Exit codes: 0 verified, 1 verification failed, 2 bad input.",
     ].join("\n")
@@ -32,6 +39,14 @@ function bail(message: string): never {
 function trustEntries(value: string): [string, string][] {
   try {
     return existsSync(value) ? parseTrustFile(readFileSync(value, "utf8")) : [parseTrustSpec(value)];
+  } catch (err) {
+    bail((err as Error).message);
+  }
+}
+
+function peopleEntries(value: string): [string, string][] {
+  try {
+    return existsSync(value) ? parsePeopleFile(readFileSync(value, "utf8")) : [parsePeopleSpec(value)];
   } catch (err) {
     bail((err as Error).message);
   }
@@ -53,6 +68,8 @@ async function main(): Promise<void> {
   let requireAnchor: false | "any" | "final" = false;
   let maxAnchorAgeMs: number | undefined;
   const trustSpecs: [string, string][] = [];
+  const peopleSpecs: [string, string][] = [];
+  let requirePersonSignatures = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -75,6 +92,10 @@ async function main(): Promise<void> {
       wasmPath = value();
     } else if (arg === "--trust") {
       trustSpecs.push(...trustEntries(value()));
+    } else if (arg === "--people") {
+      peopleSpecs.push(...peopleEntries(value()));
+    } else if (arg === "--require-person-signatures") {
+      requirePersonSignatures = true;
     } else if (arg === "--require-anchor" || arg === "--require-anchor=any") {
       requireAnchor = "any";
     } else if (arg === "--require-anchor=final") {
@@ -109,6 +130,16 @@ async function main(): Promise<void> {
     }
   }
 
+  const people: PersonKey[] = [];
+  for (const [actorId, key] of peopleSpecs) {
+    try {
+      people.push(await personKey(actorId, key));
+    } catch (err) {
+      bail(err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (requirePersonSignatures && people.length === 0) bail("--require-person-signatures needs --people.");
+
   let raw = "";
   try {
     raw = target === "-" ? readFileSync(0, "utf8") : readFileSync(target, "utf8");
@@ -123,7 +154,7 @@ async function main(): Promise<void> {
     bail(`Invalid JSON in '${target}': ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  const report = await verifyBundle(parsed, { wasmPath, trust, requireAnchor, maxAnchorAgeMs });
+  const report = await verifyBundle(parsed, { wasmPath, trust, requireAnchor, maxAnchorAgeMs, people, requirePersonSignatures });
 
   if (jsonOut) {
     console.log(JSON.stringify(report, null, 2));

@@ -11,8 +11,12 @@ declare const process: {
   stdin: {
     isTTY?: boolean;
     setEncoding(encoding: string): void;
+    setRawMode(mode: boolean): void;
+    resume(): void;
+    pause(): void;
     on(event: "data", listener: (chunk: string) => void): void;
     on(event: "end", listener: () => void): void;
+    off(event: "data", listener: (chunk: string) => void): void;
   };
   stdout: OutputStream & { isTTY?: boolean };
   stderr: OutputStream;
@@ -23,8 +27,14 @@ declare const process: {
 };
 
 interface NodeBytes extends Uint8Array {
-  toString(encoding?: "utf8"): string;
+  toString(encoding?: "utf8" | "base64" | "hex"): string;
 }
+
+declare const Buffer: {
+  from(data: string, encoding: "base64" | "base64url" | "utf8"): NodeBytes;
+  from(data: Uint8Array): NodeBytes;
+  concat(list: Uint8Array[]): NodeBytes;
+};
 
 declare module "node:sqlite" {
   export type SqlValue = null | number | bigint | string | Uint8Array;
@@ -48,7 +58,7 @@ declare module "node:fs" {
   export function accessSync(path: string, mode?: number): void;
   export function statSync(path: string): { uid: number };
   export const constants: { W_OK: number };
-  export function writeFileSync(path: string, data: string): void;
+  export function writeFileSync(path: string, data: string, options?: { mode?: number; flag?: string }): void;
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
   export function mkdtempSync(prefix: string): string;
 }
@@ -69,8 +79,24 @@ declare module "node:url" {
 }
 
 declare module "node:crypto" {
-  export function randomBytes(size: number): { toString(encoding: "hex"): string };
+  export function randomBytes(size: number): NodeBytes;
   export function createHash(algorithm: "sha256"): { update(data: Uint8Array | string): { digest(encoding: "hex"): string } };
+  export interface KeyObject {
+    export(options: { format: "jwk" }): { x?: string };
+    export(options: { format: "der"; type: "pkcs8" }): NodeBytes;
+  }
+  export function generateKeyPairSync(type: "ed25519"): { publicKey: KeyObject; privateKey: KeyObject };
+  export function createPrivateKey(options: { key: Uint8Array; format: "der"; type: "pkcs8" }): KeyObject;
+  export function createPublicKey(key: KeyObject): KeyObject;
+  export function sign(algorithm: null, data: Uint8Array, key: KeyObject): NodeBytes;
+  export function scryptSync(password: string, salt: Uint8Array, keylen: number, options: { N: number; r: number; p: number; maxmem: number }): NodeBytes;
+  interface AuthCipher {
+    setAAD(data: Uint8Array): void;
+    update(data: Uint8Array): NodeBytes;
+    final(): NodeBytes;
+  }
+  export function createCipheriv(algorithm: "aes-256-gcm", key: Uint8Array, iv: Uint8Array): AuthCipher & { getAuthTag(): NodeBytes };
+  export function createDecipheriv(algorithm: "aes-256-gcm", key: Uint8Array, iv: Uint8Array): AuthCipher & { setAuthTag(tag: Uint8Array): void };
 }
 
 declare module "node:readline/promises" {

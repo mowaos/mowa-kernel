@@ -12,6 +12,7 @@
 //   mowa-mcp confirm <effectId> [--db path]
 //   mowa-mcp reject  <effectId> [--reason text] [--db path]
 //   mowa-mcp export  <caseId>... [--out bundle.json] [--db path]
+//   mowa-mcp person-key create --id name [--out file] | person-key show [--key file]
 //
 // Keep the database and the facts file where the agent cannot write (outside its working
 // folder): the agent must not be able to change its own facts or records.
@@ -23,9 +24,12 @@ import { createInterface } from "node:readline/promises";
 import { AGENT_ACTOR_TYPE, AgentHost } from "./agent-host.js";
 import { McpServer, serveStdio } from "./server.js";
 import { checkPerson, printable, UNATTENDED_ENV } from "./person-check.js";
+import { createPersonKey, MIN_PASSPHRASE, parsePersonKeyFile, trustLine, unlockPersonKey, type PersonSigner } from "./person-key.js";
 import { EXAMPLE_FLOW, runTry } from "./try.js";
 
 const VERSION = "0.10.0";
+/** With MOWA_MCP_UNATTENDED=1, the passphrase of the person key (scripts only). */
+const PASSPHRASE_ENV = "MOWA_PERSON_KEY_PASSPHRASE";
 const USAGE = `mowa-mcp ${VERSION}: an MCP server that puts the MO·WA OS kernel in front of an AI agent.
 
 First run (no setup, about a second):
@@ -39,6 +43,7 @@ The agent (over MCP):
 Check a record (offline, same checks and report as npx @mowaos/verify):
   mowa-mcp verify <bundle.json> [--json] [--trust <origin>=<key> | <file>]...
                   [--require-anchor[=final]] [--max-anchor-age <n><s|m|h|d>]
+                  [--people <id>=<key> | <file>]... [--require-person-signatures]
 
 Anchors (docs/anchoring.md), for people:
   mowa-mcp anchors import <file> [--trust ...]   store issued anchors; exports then carry them
@@ -53,18 +58,26 @@ the case id, so an agent's tool call cannot run them):
   mowa-mcp reject <effectId> [--reason text]
   mowa-mcp export <caseId>... [--out bundle.json]   then: mowa-mcp verify bundle.json
 
+Person keys (docs/person-signatures.md): with a people file, act as a person, confirm and
+reject must be signed with the person's key; you type its passphrase, and the agent cannot.
+  mowa-mcp person-key create --id <name> [--out file]   prints the line for the people file
+  mowa-mcp person-key show [--key file]
+  act, confirm, reject: --key file   (default ~/.mowa/person-key.json, if present)
+
 Options:
   --db path      database (default ~/.mowa/mcp.db)
   --facts path   facts the host supplies, as JSON (default ~/.mowa/facts.json, if present;
                  with --example and no facts file, the example's own facts: all checks PASS)
-Keep both where the agent cannot write. Safest: run 'serve' as an OS user the agent is not,
+  --people path  the people file: <person:name>=<key> per line (default ~/.mowa/people.keys,
+                 if present). With one, people's commands need a signed key (--key).
+Keep these where the agent cannot write. Safest: run 'serve' as an OS user the agent is not,
 so the agent can reach the server only through its stdio pipe. ${UNATTENDED_ENV}=1 lets scripts
 run the people's commands without a terminal; use it only where no agent has a shell.`;
 
 /** Flags that never take a value, so the next argument stays positional. */
-const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "require-anchor", "help"]);
+const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "require-anchor", "require-person-signatures", "help"]);
 /** Flags that may be given more than once; their values are joined with newlines. */
-const REPEATABLE_FLAGS = new Set(["trust"]);
+const REPEATABLE_FLAGS = new Set(["trust", "people"]);
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string> } {
   const positional: string[] = [];
@@ -110,7 +123,21 @@ async function runtime() {
 }
 
 /** The files the last openHost used, for serve's warnings. */
-const opened: { db?: string; facts?: string } = {};
+const opened: { db?: string; facts?: string; people?: string } = {};
+
+/** Person keys from --people (values or files), parsed as mowa-verify does. */
+async function peopleKeys(values: string[], verify: typeof import("@mowaos/verify")) {
+  const keys: Awaited<ReturnType<typeof verify.personKey>>[] = [];
+  try {
+    for (const value of values) {
+      const entries = existsSync(value) ? verify.parsePeopleFile(readFileSync(value, "utf8")) : [verify.parsePeopleSpec(value)];
+      for (const [actorId, key] of entries) keys.push(await verify.personKey(actorId, key));
+    }
+  } catch (err) {
+    fail((err as Error).message);
+  }
+  return keys;
+}
 
 async function openHost(flags: Record<string, string>, withFlow: boolean): Promise<AgentHost> {
   const { DatabaseSync, kernel } = await runtime();
@@ -138,10 +165,15 @@ async function openHost(flags: Record<string, string>, withFlow: boolean): Promi
     if (checked.status === "BAD_REQUEST") fail(`flow ${flowPath}: ${checked.reason}`);
     if (flags.example) process.stderr.write(`mowa-mcp: example flow ${flowPath}, facts ${factsPath}\n`);
   }
+  const defaultPeople = join(homedir(), ".mowa", "people.keys");
+  const peoplePath = flags.people ? resolve(flags.people) : existsSync(defaultPeople) ? defaultPeople : undefined;
+  if (peoplePath && !existsSync(peoplePath)) fail(`no people file ${peoplePath}`);
+  const people = peoplePath ? await peopleKeys([peoplePath], await import("@mowaos/verify")) : undefined;
   opened.db = dbPath;
   opened.facts = factsPath;
+  opened.people = peoplePath;
   try {
-    return await AgentHost.open({ db: new DatabaseSync(dbPath), kernel, flow, factsPath });
+    return await AgentHost.open({ db: new DatabaseSync(dbPath), kernel, flow, factsPath, people });
   } catch (err) {
     fail((err as Error).message);
   }
@@ -170,7 +202,10 @@ async function anchorOptions(flags: Record<string, string>, verify: typeof impor
       fail((err as Error).message);
     }
   }
-  return { trust, requireAnchor, maxAnchorAgeMs };
+  const people = await peopleKeys(flags.people ? flags.people.split("\n") : [], verify);
+  const requirePersonSignatures = flags["require-person-signatures"] === "true";
+  if (requirePersonSignatures && people.length === 0) fail("--require-person-signatures needs --people");
+  return { trust, requireAnchor, maxAnchorAgeMs, people, requirePersonSignatures };
 }
 
 function readStdin(): Promise<string> {
@@ -210,6 +245,82 @@ async function confirmPerson(caseId: string, what: string): Promise<void> {
     },
   });
   if (!check.ok) fail(check.message, 1);
+}
+
+/** Reads a line from the terminal without echoing it. */
+function askHidden(question: string): Promise<string> {
+  return new Promise((done) => {
+    const stdin = process.stdin;
+    process.stderr.write(question);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+    let text = "";
+    const onData = (chunk: string) => {
+      for (const c of chunk) {
+        if (c === "\r" || c === "\n") {
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdin.off("data", onData);
+          process.stderr.write("\n");
+          done(text);
+          return;
+        }
+        if (c === "\u0003") {
+          stdin.setRawMode(false);
+          process.stderr.write("\n");
+          process.exit(130);
+        }
+        if (c === "\u007f" || c === "\b") text = text.slice(0, -1);
+        else text += c;
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
+/** A passphrase: typed at the terminal, or (unattended scripts only) from the environment. */
+async function passphrase(question: string): Promise<string> {
+  if (process.env[UNATTENDED_ENV] === "1") {
+    const value = process.env[PASSPHRASE_ENV];
+    if (!value) fail(`${UNATTENDED_ENV}=1 needs the key's passphrase in ${PASSPHRASE_ENV}`, 1);
+    process.stderr.write(`mowa-mcp: ${UNATTENDED_ENV}=1: using the passphrase from ${PASSPHRASE_ENV}. Use this only where no agent has a shell.\n`);
+    return value;
+  }
+  if (!process.stdin.isTTY) {
+    fail("refused: the passphrase is typed in an interactive terminal, which an agent's tool call cannot answer.", 1);
+  }
+  return askHidden(question);
+}
+
+function readKeyFile(path: string) {
+  try {
+    return parsePersonKeyFile(readFileSync(path, "utf8"));
+  } catch (err) {
+    fail(`cannot read person key ${path}: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Who is acting, for the people's commands. With a key (--key, or the default key file),
+ * the person types its passphrase and the step is signed. Without one, the person types
+ * the case id back, unless the host's people file requires a signature.
+ */
+async function personSigner(host: AgentHost, flags: Record<string, string>, caseId: string, what: string): Promise<PersonSigner | undefined> {
+  const defaultKey = join(homedir(), ".mowa", "person-key.json");
+  const keyPath = flags.key ? resolve(flags.key) : existsSync(defaultKey) ? defaultKey : undefined;
+  if (!keyPath) {
+    if (opened.people) fail(`refused: this host has a people file (${opened.people}), so '${what}' must be signed with your key: add --key <file>.`, 1);
+    await confirmPerson(caseId, what);
+    return undefined;
+  }
+  const file = readKeyFile(keyPath);
+  const secret = await passphrase(`To ${what} on case ${printable(caseId)} as ${printable(file.actorId)}, type the passphrase of ${keyPath}: `);
+  try {
+    return unlockPersonKey(file, secret);
+  } catch (err) {
+    fail(`refused: ${(err as Error).message}. Nothing was recorded.`, 1);
+  }
 }
 
 /**
@@ -315,6 +426,7 @@ async function main(): Promise<void> {
       const host = await openHost(flags, true);
       process.stderr.write(`mowa-mcp ${VERSION}: serving on stdio (kernel ${host.kernelVersion()})\n`);
       warnIfAgentReachable("database", opened.db);
+      warnIfAgentReachable("people file", opened.people);
       if (!flags.example || flags.facts) warnIfAgentReachable("facts file", opened.facts);
       await serveStdio(new McpServer(host, { name: "mowa-mcp", version: VERSION }));
       return;
@@ -366,21 +478,23 @@ async function main(): Promise<void> {
       }
       const host = await openHost(flags, false);
       if (!(await host.storage.getSession(caseId))) fail(`no case '${caseId}'`, 1);
-      await confirmPerson(caseId, `take ${event} as ${flags.as}`);
-      const id = flags.id ?? process.env.USER ?? "person";
-      const r = await host.propose({ caseId, event, actor: { type: flags.as, id: `person:${id}` }, payload, expect: flags.expect });
+      const signer = await personSigner(host, flags, caseId, `take ${event} as ${flags.as}`);
+      const named = flags.id ? `person:${flags.id}` : undefined;
+      if (signer && named && named !== signer.actorId) fail(`--id names ${named}, but the key is for ${signer.actorId}`);
+      const actorId = signer?.actorId ?? named ?? `person:${process.env.USER ?? "person"}`;
+      const r = await host.propose({ caseId, event, actor: { type: flags.as, id: actorId }, payload, expect: flags.expect, signer });
       if (!r.ok) fail(`${r.code}: ${r.message}`, 1);
       const s = r.step;
-      print(`Recorded step ${s.version}: ${s.event}, ${s.from ?? "start"} → ${s.to}${s.guardFailed ? " (conditions failed)" : ""}`);
+      print(`Recorded step ${s.version}: ${s.event}, ${s.from ?? "start"} → ${s.to}${s.guardFailed ? " (conditions failed)" : ""}${signer ? `, signed by ${signer.actorId}` : ""}`);
       for (const e of s.effects) print(`  effect ${e.effectId} ${e.kind}: ${e.status}`);
       return;
     }
     case "confirm": {
       const host = await openHost(flags, false);
       const effectId = rest[0] ?? fail("confirm needs an effect id");
-      await confirmPerson(await effectCase(host, effectId), `confirm effect ${effectId}`);
+      const signer = await personSigner(host, flags, await effectCase(host, effectId), `confirm effect ${effectId}`);
       try {
-        print({ confirmed: true, receipt: await host.confirmEffect(effectId) });
+        print({ confirmed: true, ...(signer ? { signedBy: signer.actorId } : {}), receipt: await host.confirmEffect(effectId, signer) });
       } catch (err) {
         fail((err as Error).message, 1);
       }
@@ -389,10 +503,10 @@ async function main(): Promise<void> {
     case "reject": {
       const host = await openHost(flags, false);
       const effectId = rest[0] ?? fail("reject needs an effect id");
-      await confirmPerson(await effectCase(host, effectId), `reject effect ${effectId}`);
+      const signer = await personSigner(host, flags, await effectCase(host, effectId), `reject effect ${effectId}`);
       try {
-        await host.rejectEffect(effectId, flags.reason ?? "Rejected by a person");
-        print(`Rejected ${effectId}.`);
+        await host.rejectEffect(effectId, flags.reason ?? "Rejected by a person", signer);
+        print(`Rejected ${effectId}${signer ? `, signed by ${signer.actorId}` : ""}.`);
       } catch (err) {
         fail((err as Error).message, 1);
       }
@@ -411,6 +525,36 @@ async function main(): Promise<void> {
         fail((err as Error).message, 1);
       }
       return;
+    }
+    case "person-key": {
+      const [sub] = rest;
+      if (sub === "create") {
+        const name = flags.id ?? fail("person-key create needs --id <name> (the key is for person:<name>)");
+        if (!/^[A-Za-z0-9_.-]{1,48}$/.test(name)) fail("--id may use A-Z a-z 0-9 . _ - (at most 48 characters)");
+        const out = resolve(flags.out ?? join(homedir(), ".mowa", "person-key.json"));
+        if (existsSync(out)) fail(`${out} exists; choose another --out (a key is never overwritten)`);
+        const first = await passphrase(`Passphrase for person:${name} (at least ${MIN_PASSPHRASE} characters): `);
+        if (process.env[UNATTENDED_ENV] !== "1" && (await askHidden("Type it again: ")) !== first) fail("the passphrases differ; no key was written", 1);
+        let file;
+        try {
+          file = createPersonKey(`person:${name}`, first);
+        } catch (err) {
+          fail((err as Error).message, 1);
+        }
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, JSON.stringify(file, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+        process.stderr.write(
+          `Wrote ${out}. Add this line to the host's people file, and give it to whoever verifies:\n`
+        );
+        print(trustLine(file));
+        return;
+      }
+      if (sub === "show") {
+        const keyPath = resolve(flags.key ?? join(homedir(), ".mowa", "person-key.json"));
+        print(trustLine(readKeyFile(keyPath)));
+        return;
+      }
+      fail("person-key needs 'create --id <name>' or 'show'");
     }
     case undefined:
     case "help":

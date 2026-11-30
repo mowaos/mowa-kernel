@@ -336,7 +336,8 @@ describe("mowa-verify CLI and anchors", () => {
 
       let r = run(plain);
       assert.equal(r.status, 0);
-      assert.match(r.stdout, /^PASS: /);
+      assert.match(r.stdout, /^PASS \(internal consistency only\): 1 session\(s\)/, "unanchored: the top line says what a PASS shows");
+      assert.match(r.stdout, /No trusted anchor: this shows the record is consistent, not when it was made or that it was not rewritten\./);
       assert.match(r.stdout, /NOT ANCHORED: The bundle has no anchors\./);
 
       r = run(plain, "--require-anchor");
@@ -350,7 +351,16 @@ describe("mowa-verify CLI and anchors", () => {
       r = run(anchored, "--trust", `${ORIGIN}=${KEY}`);
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, /^ANCHORED$/m);
+      assert.match(r.stdout, /^PASS \(anchored in part\): /, "step 2 is not anchored");
       assert.match(r.stdout, /S_ANCHOR: complete up to step 1, as of 2026-12-03T10:00:00Z \(anchor-test\.mowa\.invalid\/log-1\); steps 2–2 not anchored yet/);
+
+      const full = resolve(dir, "full.json");
+      writeFileSync(full, JSON.stringify({ ...bundle, anchors: issue(bundle, [{ sessionId: "S_ANCHOR", version: 2 }]) }));
+      r = run(full, "--trust", trustFile, "--require-anchor=final");
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^PASS: 1 session\(s\)/, "every step anchored by a trusted key: a plain PASS");
+      r = run(full);
+      assert.match(r.stdout, /^PASS \(internal consistency only\): /, "anchors with no trusted key prove nothing more");
 
       r = run(anchored, "--trust", trustFile, "--require-anchor=final");
       assert.equal(r.status, 1);
@@ -371,7 +381,7 @@ describe("mowa-verify CLI and anchors", () => {
       writeFileSync(cutFile, JSON.stringify(cut));
       r = run(cutFile, "--trust", trustFile);
       assert.equal(r.status, 1);
-      assert.match(r.stdout, /^PASS: /, "integrity of what is left still passes");
+      assert.match(r.stdout, /^PASS \(internal consistency only\): /, "integrity of what is left still passes");
       assert.match(r.stderr, /ANCHOR FAIL: 1 anchor\(s\) rejected\.\n  \[anchor 0 session=S_ANCHOR step=1\] ANCHOR_MISMATCH/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

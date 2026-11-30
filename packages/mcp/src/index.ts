@@ -16,4 +16,13 @@ export {
   type StepSummary,
 } from "./agent-host.js";
 export { LEGACY_VERSIONS, MODERN_VERSIONS, McpServer, serveStdio, type ServerInfo } from "./server.js";
-export { SqliteStorage, type StepMeta } from "./sqlite-storage.js";
+export { SqliteStorage, type EffectSignature, type StepMeta } from "./sqlite-storage.js";
+export {
+  createPersonKey,
+  parsePersonKeyFile,
+  PERSON_KEY_FILE_TYPE,
+  trustLine,
+  unlockPersonKey,
+  type PersonKeyFile,
+  type PersonSigner,
+} from "./person-key.js";

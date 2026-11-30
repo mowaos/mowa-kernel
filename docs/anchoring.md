@@ -176,11 +176,23 @@ or claims to describe this bundle, and is wrong.
 PASS:
 
 ```
-PASS: 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.7.0).
+PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.10.1).
+  Steps not covered by a trusted anchor show internal consistency only.
   - case-alpha: 7 steps (v6, resultHash …)
 ANCHORED
   - case-alpha: complete up to step 4, as of 2026-12-03T10:00:00Z (anchor-test.mowa.invalid/log-1); steps 5–6 not anchored yet
 ```
+
+Since 0.10.1, the top line says what the PASS shows. Integrity alone proves that the
+record is consistent, not when it was made or that it was not rewritten: anyone who can
+write the store can produce a new, consistent history. Only a trusted anchor ties it to
+an outside log. So the line reads:
+
+| Top line | When |
+| --- | --- |
+| `PASS: …` | Every step of every session is covered by an anchor signed by a trusted key |
+| `PASS (anchored in part): …` | Some steps are covered; the rest show internal consistency only |
+| `PASS (internal consistency only): …` | No step is covered by a trusted anchor (none, untrusted, or no `--trust`) |
 
 | Anchor verdict | Meaning | Exit code |
 | --- | --- | --- |

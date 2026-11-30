@@ -282,6 +282,11 @@ not, and give the agent only the stdio pipe. Since 0.10.0, `mowa-mcp` also:
   (`contextRefs.factsFile`), so an edited facts file shows in the record;
 - reduces a client's self-declared name to `A-Z a-z 0-9 . _ -` before it becomes part of
   the actor id, and escapes control characters in what the commands print.
+
+Since 0.10.1, people can sign what they do ([person-signatures.md](person-signatures.md)).
+With a people file, `act` as a person, `confirm` and `reject` need the person's key and
+its passphrase, typed in a terminal; the step carries the signature in `contextRefs`, and
+verifiers check it with `--people`. This is the proof the terminal check is not.
 ## 8. The browser host
 
 `@mowaos/host-browser` implements this contract for browsers and browser extensions:

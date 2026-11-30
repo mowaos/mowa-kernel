@@ -100,6 +100,33 @@ signature is valid. `verify` takes the same anchor options as `npx @mowaos/verif
 (`--trust`, `--require-anchor[=final]`, `--max-anchor-age`) and prints the same report.
 Agents never see anchors: there is no anchor tool.
 
+## Person keys (since 0.10.1)
+
+Typing the case id back at a terminal raises the bar for an agent with a shell; it does
+not prove a person. A person key does: each person signs what they do, with a key whose
+passphrase only they know ([docs/person-signatures.md](../../docs/person-signatures.md)).
+
+```bash
+npx @mowaos/mcp person-key create --id alice      # asks for a passphrase; prints person:alice=<key>
+echo 'person:alice=<key>' >> ~/.mowa/people.keys   # the host's list of who may sign
+npx @mowaos/mcp act case-1a2b3c4d5e6f APPROVE_CALL --as HUMAN --key ~/.mowa/person-key.json
+npx @mowaos/mcp confirm <effectId> --key ~/.mowa/person-key.json
+npx @mowaos/mcp verify bundle.json --people people.keys --require-person-signatures
+```
+
+- With a people file (`--people`, default `~/.mowa/people.keys` if present), `act` as a
+  person, `confirm` and `reject` are refused unless signed by a key listed for that
+  person. The actor id comes from the key.
+- The key file is encrypted under the passphrase (scrypt, then AES-256-GCM) and readable
+  only by its owner. An agent that can read it still cannot sign.
+- Keep the people file where the agent cannot write, like the facts file: `serve` warns
+  when it can. Verifiers use their own copy of the keys, so a host's list is not what
+  they rely on.
+- The signature is in the step's `contextRefs`, inside the hash chain. A signed confirm or
+  reject is kept with the effect.
+- For scripts where no agent has a shell, `MOWA_MCP_UNATTENDED=1` reads the passphrase
+  from `MOWA_PERSON_KEY_PASSPHRASE`.
+
 ## What the agent sees
 
 | Tool | What it does |

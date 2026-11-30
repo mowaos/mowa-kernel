@@ -57,8 +57,9 @@ export interface VerificationBundle {
 }
 
 import type { AnchorOptions, AnchorReport } from "./anchor-report.js";
+import type { PersonOptions, PersonReport } from "./person.js";
 
-export interface VerifyOptions extends AnchorOptions {
+export interface VerifyOptions extends AnchorOptions, PersonOptions {
   /**
    * The kernel to replay with, e.g. `await loadKernel()` from `@mowaos/kernel`.
    * Required in browsers. In Node, defaults to `wasmPath` or the bundled kernel.
@@ -87,12 +88,17 @@ export interface SessionVerificationResult {
 }
 
 export interface VerifyReport {
-  /** Overall verdict: integrity passed, no anchor failed, and any anchor requirement is met. */
+  /**
+   * Overall verdict: integrity passed, no anchor or person signature failed, and every
+   * requirement is met.
+   */
   ok: boolean;
   /** Integrity only (replay and independent hashing): what `ok` meant before 0.7.0. */
   integrityOk: boolean;
   /** Anchoring, reported separately from integrity (docs/anchoring.md, section 6). */
   anchors: AnchorReport;
+  /** Person signatures, reported separately (docs/person-signatures.md, since 0.10.1). */
+  people: PersonReport;
   bundleFormat: string | null;
   bundleKernelVersion: string | null;
   verifierKernelVersion: string;

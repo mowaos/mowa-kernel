@@ -16,9 +16,19 @@ export function formatReport(report: VerifyReport): FormattedReport {
   const stderr: string[] = [];
 
   if (report.integrityOk) {
+    // Integrity alone proves that the record is consistent, not when it was made or that
+    // it was not rewritten: only a trusted anchor binds it to an outside log. The top line
+    // says which (docs/anchoring.md, section 6).
+    const coverage = anchorCoverage(report);
+    const label = coverage === "all" ? "PASS" : coverage === "some" ? "PASS (anchored in part)" : "PASS (internal consistency only)";
     stdout.push(
-      `PASS: ${report.sessionsChecked} session(s), ${report.totalStepsVerified} step(s), ${report.flowsChecked} flow(s) verified (kernel ${report.verifierKernelVersion}).`
+      `${label}: ${report.sessionsChecked} session(s), ${report.totalStepsVerified} step(s), ${report.flowsChecked} flow(s) verified (kernel ${report.verifierKernelVersion}).`
     );
+    if (coverage === "none") {
+      stdout.push("  No trusted anchor: this shows the record is consistent, not when it was made or that it was not rewritten.");
+    } else if (coverage === "some") {
+      stdout.push("  Steps not covered by a trusted anchor show internal consistency only.");
+    }
     for (const s of report.sessions) {
       stdout.push(`  - ${s.sessionId}: ${s.stepsVerified} steps (v${s.finalVersion}, resultHash ${s.finalResultHash})`);
     }
@@ -70,5 +80,35 @@ export function formatReport(report: VerifyReport): FormattedReport {
   for (const r of a.anchors) {
     if (r.result === "UNTRUSTED") stdout.push(`  (anchor ${r.index}: not signed by a trusted key; ignored)`);
   }
+  formatPeople(report, stdout, stderr);
   return { stdout, stderr };
+}
+
+/** Whether trusted anchors cover every step of every session, some steps, or none. */
+function anchorCoverage(report: VerifyReport): "all" | "some" | "none" {
+  const a = report.anchors;
+  if (a.verdict !== "ANCHORED" || a.sessions.length === 0) return "none";
+  const full = a.sessions.every((s) => s.anchoredVersion !== null && s.anchoredVersion === s.finalVersion);
+  return full ? "all" : "some";
+}
+
+/** The person-signature lines (docs/person-signatures.md), when people acted or keys were given. */
+function formatPeople(report: VerifyReport, stdout: string[], stderr: string[]): void {
+  const p = report.people;
+  if (!p || (p.steps.length === 0 && p.verdict === "NOT_CHECKED")) return;
+  const required = p.required ? " (required)" : "";
+  const where = (r: (typeof p.steps)[number]) => `${r.sessionId} step ${r.version ?? "?"} by ${r.actorId}`;
+  switch (p.verdict) {
+    case "SIGNED":
+      stdout.push(`PEOPLE SIGNED${required}: ${p.steps.length} step(s) by people, each signed by a key trusted for them.`);
+      return;
+    case "NOT_CHECKED":
+      (p.required ? stderr : stdout).push(`PEOPLE NOT CHECKED${required}: ${p.reason ?? ""}`);
+      return;
+    default: {
+      const out = p.verdict === "SIGNATURE_FAIL" ? stderr : stdout;
+      out.push(`${p.verdict === "SIGNATURE_FAIL" ? "PEOPLE FAIL" : "PEOPLE UNSIGNED"}${required}: ${p.reason ?? ""}`);
+      for (const r of p.steps) if (r.result !== "OK") out.push(`  - ${where(r)}: ${r.result}`);
+    }
+  }
 }

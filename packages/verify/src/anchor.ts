@@ -254,15 +254,18 @@ export async function trustedKey(origin: string, publicKey: string): Promise<Tru
 }
 
 /** Strict Ed25519 verification: canonical S < L, canonical R not of small order. */
-async function verifySignature(key: TrustedKey, message: Uint8Array, signature: Uint8Array): Promise<boolean> {
+export async function verifyEd25519(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> {
   if (signature.length !== 64) return false;
   const s = littleEndian(signature.subarray(32));
   if (s >= L) return false;
   const r = decodePoint(signature.subarray(0, 32));
   if (!r || isSmallOrder(r)) return false;
-  const k = await subtle().importKey("raw", key.publicKey, { name: "Ed25519" }, false, ["verify"]);
+  const k = await subtle().importKey("raw", publicKey, { name: "Ed25519" }, false, ["verify"]);
   return subtle().verify({ name: "Ed25519" }, k, signature, message);
 }
+
+const verifySignature = (key: TrustedKey, message: Uint8Array, signature: Uint8Array) =>
+  verifyEd25519(key.publicKey, message, signature);
 
 // ---- the anchor checks, in the order of docs/anchoring.md, section 6 ---------------
 

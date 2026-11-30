@@ -1,0 +1,42 @@
+{
+  "description": "Person signature test vectors (docs/person-signatures.md), since 0.10.1. Messages are canonical JSON (hashing-spec.md), signed with Ed25519 (RFC 8032). The key below is TEST ONLY: its seed is published here, so anyone can sign with it.",
+  "testKey": {
+    "note": "TEST ONLY. seed = SHA-256(\"mowa person signature test key 1 - TEST ONLY\").",
+    "seed": "8327464d5245f32ba16d17e3a7e5d2b33c5a23b3f9cb1c64dc83907d9b5f96e4",
+    "actorId": "person:alice",
+    "publicKey": "7R1E99X43Tlo4bgzvl1DP4HTrzxfvNwacoO5nyWsUeQ=",
+    "keyId": "5d6cfea644f3e3befc65e38c0a9e2435899b5b72ef6fe22614e83b0a5472e2c1",
+    "peopleLine": "person:alice=7R1E99X43Tlo4bgzvl1DP4HTrzxfvNwacoO5nyWsUeQ="
+  },
+  "step": {
+    "event": {
+      "id": "ev-1",
+      "type": "APPROVE",
+      "source": "vector",
+      "caseId": "case-1",
+      "timestamp": 1796292000000,
+      "idempotencyKey": "ik-1",
+      "actor": {
+        "type": "HUMAN",
+        "id": "person:alice"
+      },
+      "payload": {
+        "ticket": "T-1"
+      }
+    },
+    "eventHash": "bd367f3fdcb52d821bc3f31d111f3f489c7826076692c36c8e8e26c125b57096",
+    "message": "{\"eventHash\":\"bd367f3fdcb52d821bc3f31d111f3f489c7826076692c36c8e8e26c125b57096\",\"type\":\"mowa.person-signature/1\"}",
+    "signature": "Zd7C0isFTkjlmjVbBC+pt+Vfj2YE65iVoljckAqSoogK9lclcE9rCDPInorwkIp6HtXM99RY8VoctAZo+0wcCA==",
+    "contextRefs": {
+      "personKey": "5d6cfea644f3e3befc65e38c0a9e2435899b5b72ef6fe22614e83b0a5472e2c1",
+      "personSig": "Zd7C0isFTkjlmjVbBC+pt+Vfj2YE65iVoljckAqSoogK9lclcE9rCDPInorwkIp6HtXM99RY8VoctAZo+0wcCA=="
+    }
+  },
+  "effectDecision": {
+    "effectId": "0123456789abcdef0123456789abcdef",
+    "decision": "CONFIRM",
+    "transitionId": "tr_0123456789abcdef0123456789abcdef",
+    "message": "{\"decision\":\"CONFIRM\",\"effectId\":\"0123456789abcdef0123456789abcdef\",\"transitionId\":\"tr_0123456789abcdef0123456789abcdef\",\"type\":\"mowa.effect-decision/1\"}",
+    "signature": "14veSdkMD0ALfGSGxIZTctkPqngrZ/wtWoIPgLX3HLc2QFC1RuVTZy0/UuazVijqG9hBIf5+oB4PXs7nfLgFAQ=="
+  }
+}
