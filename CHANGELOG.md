@@ -29,6 +29,11 @@ chain and by anchors. The kernel itself does not change.
   kept with the effect (`effect_signatures`).
 - Spec vector: `docs/vectors/person-signature.json`, with a published test key.
 
+**Dependencies:** `mowa-anchor`'s optional `ed25519` feature moves to `ed25519-dalek` 3.0.0,
+and so to `curve25519-dalek` 5.1.0, which fixes RUSTSEC-2026-0620 (an AVX-512 backend
+bug; our stable builds never selected that backend). The lockfile keeps `sha2` at 0.11.0,
+the last release that supports Rust 1.85. The WASM kernel is unchanged byte for byte.
+
 **Changes that need action:**
 
 - **The verifier's top line** now says what a PASS shows: `PASS (internal consistency
