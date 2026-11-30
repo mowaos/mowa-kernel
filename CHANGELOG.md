@@ -4,6 +4,41 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.10.1 (unreleased)
+
+Who acted, and what a PASS shows. Decisions are unchanged: every `flowHash`,
+`decisionHash`, `factsHash`, identifier and outbox entry in the spec vector is the same as
+in 0.10.0. As on every release, `kernelVersion` in audit records changes (to `0.10.1`), and
+with it each `resultHash`. Bundles recorded with 0.10.0 verify with
+`npx @mowaos/verify@0.10.0`.
+
+**Person signatures** ([docs/person-signatures.md](docs/person-signatures.md)). A person
+can sign the steps they take with an Ed25519 key. The signature travels in the step's
+`contextRefs` (`personKey`, `personSig`), inside `decisionHash`, so it is covered by the
+chain and by anchors. The kernel itself does not change.
+
+- `@mowaos/verify`: `--people <id>=<key> | <file>` and `--require-person-signatures`
+  (also in `mowa-mcp verify`). The report has a separate `people` verdict: `SIGNED`,
+  `UNSIGNED`, `NOT_CHECKED` or `SIGNATURE_FAIL`. Library: `evaluatePeople`, `personKey`,
+  `personSignatureMessage`, `effectDecisionMessage`, `checkPersonSignature`,
+  `parsePeopleFile`.
+- `@mowaos/mcp`: `mowa-mcp person-key create | show` makes a key encrypted under a
+  passphrase (scrypt, AES-256-GCM). With a people file (`--people`, default
+  `~/.mowa/people.keys`), `act` as a person, `confirm` and `reject` must be signed with a
+  listed key, and the passphrase is typed at a terminal. Signed confirms and rejects are
+  kept with the effect (`effect_signatures`).
+- Spec vector: `docs/vectors/person-signature.json`, with a published test key.
+
+**Changes that need action:**
+
+- **The verifier's top line** now says what a PASS shows: `PASS (internal consistency
+  only)` when no step is covered by a trusted anchor, `PASS (anchored in part)` when some
+  are, and `PASS` only when every step is. Scripts that match `^PASS:` on unanchored
+  bundles should match `^PASS` instead, or check the exit code (unchanged) or `--json`.
+- **`VerifyReport`** has a new `people` field, and `ok` also requires it to pass.
+- **`mowa-mcp`** with a people file refuses unsigned people's commands. Without one,
+  nothing changes.
+
 ## 0.10.0 (2026-11-29)
 
 Hardening at the edges of the kernel: who can change an effect's status, a stored flow, or
