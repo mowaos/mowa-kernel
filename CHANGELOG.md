@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.11.0 (unreleased)
+## 0.11.0 (2026-12-01)
 
 People's signatures bind the case state, and people's decisions on effects can be checked
 from the bundle. Decisions are unchanged: every `flowHash`, `decisionHash`, `factsHash`,
