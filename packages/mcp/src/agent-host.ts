@@ -307,7 +307,8 @@ export class AgentHost implements McpHost {
     }
     const event = this.makeEvent(params.caseId, params.event, params.actor, payload.value);
     const contextRefs: Record<string, string> = factsRef ? { factsFile: factsRef } : {};
-    const signed = await this.signStep(event, params.actor, params.signer);
+    // The person signs the event and the state they acted on: this session, and its latest result hash.
+    const signed = await this.signStep(event, params.actor, params.signer, { sessionId: session.id, prevResultHash: session.lastResultHash ?? null });
     if (!signed.ok) return { ...signed, current };
     Object.assign(contextRefs, signed.refs);
     try {
@@ -330,7 +331,8 @@ export class AgentHost implements McpHost {
   private async signStep(
     event: Record<string, unknown>,
     actor: ActorRef,
-    signer?: PersonSigner
+    signer: PersonSigner | undefined,
+    state: { sessionId: string; prevResultHash: string | null }
   ): Promise<{ ok: true; refs: Record<string, string> } | Refusal> {
     if (actor.type === AGENT_ACTOR_TYPE) {
       if (signer) return { ok: false, code: "BAD_REQUEST", message: "An agent's step is never signed with a person's key." };
@@ -345,7 +347,7 @@ export class AgentHost implements McpHost {
     if (signer.actorId !== actor.id) {
       return { ok: false, code: "BAD_REQUEST", message: `The key is for ${signer.actorId}, not ${actor.id}.` };
     }
-    const message = personSignatureMessage(event);
+    const message = personSignatureMessage(event, state);
     const signature = signer.sign(message);
     const check = await this.checkSigner(signer, message, signature);
     if (!check.ok) return check;
@@ -370,10 +372,11 @@ export class AgentHost implements McpHost {
    * Signs and checks a person's confirm or reject. Throws if refused; the caller keeps the
    * signature once the decision applied.
    */
-  private async signEffectDecision(effectId: string, decision: "CONFIRM" | "REJECT", signer?: PersonSigner): Promise<EffectSignature | null> {
+  private async signEffectDecision(effectId: string, decision: "CONFIRM" | "REJECT", signer?: PersonSigner): Promise<EffectSignature> {
     if (!signer) {
       if (this.options.people) throw new Error("PERSON_SIGNATURE_REQUIRED: this host needs a confirm or reject signed with the person's key (--key).");
-      return null;
+      // Kept unsigned: the bundle still shows the decision, and a verifier that requires signatures refuses it.
+      return { effectId, decision, actorId: null, at: this.now() };
     }
     const record = await this.storage.getOutbox(effectId);
     if (!record) throw new Error(`No effect '${effectId}'.`);
@@ -496,7 +499,7 @@ export class AgentHost implements McpHost {
   async confirmEffect(effectId: string, signer?: PersonSigner): Promise<EffectReceipt> {
     const signature = await this.signEffectDecision(effectId, "CONFIRM", signer);
     await this.host.confirmEffect(effectId);
-    if (signature) this.storage.saveEffectSignature(signature);
+    this.storage.saveEffectSignature(signature);
     const record = await this.storage.getOutbox(effectId);
     return this.receipt(record as OutboxRecord);
   }
@@ -504,11 +507,32 @@ export class AgentHost implements McpHost {
   async rejectEffect(effectId: string, reason: string, signer?: PersonSigner): Promise<void> {
     const signature = await this.signEffectDecision(effectId, "REJECT", signer);
     await this.host.rejectEffect(effectId, reason);
-    if (signature) this.storage.saveEffectSignature(signature);
+    this.storage.saveEffectSignature(signature);
   }
 
+  /**
+   * The record, with every person's confirm and reject on its effects, signed or not
+   * (docs/person-signatures.md, section 4), so a verifier checks those decisions too.
+   */
   async exportBundle(caseIds: string[]): Promise<VerificationBundle> {
-    return this.host.exportVerificationBundle(caseIds);
+    const bundle = await this.host.exportVerificationBundle(caseIds);
+    const decisions: NonNullable<VerificationBundle["effectDecisions"]> = [];
+    for (const caseId of caseIds) {
+      for (const record of this.storage.outboxForSession(caseId)) {
+        for (const d of this.storage.effectSignatures(record.outboxId)) {
+          decisions.push({
+            sessionId: caseId,
+            effectId: d.effectId,
+            transitionId: record.transitionId,
+            decision: d.decision,
+            by: d.actorId,
+            at: d.at,
+            ...(d.keyId && d.signature ? { personKey: d.keyId, personSig: d.signature } : {}),
+          });
+        }
+      }
+    }
+    return decisions.length ? { ...bundle, effectDecisions: decisions } : bundle;
   }
 
   /** Stores issued anchors, so exported bundles carry them. For people, never for agents. */

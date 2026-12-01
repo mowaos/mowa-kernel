@@ -22,12 +22,13 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 
 import { AGENT_ACTOR_TYPE, AgentHost } from "./agent-host.js";
+import { SqliteStorage } from "./sqlite-storage.js";
 import { McpServer, serveStdio } from "./server.js";
 import { checkPerson, printable, UNATTENDED_ENV } from "./person-check.js";
 import { createPersonKey, MIN_PASSPHRASE, parsePersonKeyFile, trustLine, unlockPersonKey, type PersonSigner } from "./person-key.js";
 import { EXAMPLE_FLOW, runTry } from "./try.js";
 
-const VERSION = "0.10.1";
+const VERSION = "0.11.0";
 /** With MOWA_MCP_UNATTENDED=1, the passphrase of the person key (scripts only). */
 const PASSPHRASE_ENV = "MOWA_PERSON_KEY_PASSPHRASE";
 const USAGE = `mowa-mcp ${VERSION}: an MCP server that puts the MO·WA OS kernel in front of an AI agent.
@@ -68,8 +69,12 @@ Options:
   --db path      database (default ~/.mowa/mcp.db)
   --facts path   facts the host supplies, as JSON (default ~/.mowa/facts.json, if present;
                  with --example and no facts file, the example's own facts: all checks PASS)
-  --people path  the people file: <person:name>=<key> per line (default ~/.mowa/people.keys,
-                 if present). With one, people's commands need a signed key (--key).
+  --people path  for serve: the people file, <person:name>=<key> per line (default
+                 ~/.mowa/people.keys, if present). serve records it; people's commands then use
+                 that file and need a signed key (--key). (For verify: the keys it trusts.)
+  --allow-same-user   serve even though this OS user can change the database, facts or people
+                 file. Refused otherwise (except --example): an agent with a shell running as
+                 this user could change them.
 Keep these where the agent cannot write. Safest: run 'serve' as an OS user the agent is not,
 so the agent can reach the server only through its stdio pipe. ${UNATTENDED_ENV}=1 lets scripts
 run the people's commands without a terminal; use it only where no agent has a shell.`;
@@ -165,15 +170,28 @@ async function openHost(flags: Record<string, string>, withFlow: boolean): Promi
     if (checked.status === "BAD_REQUEST") fail(`flow ${flowPath}: ${checked.reason}`);
     if (flags.example) process.stderr.write(`mowa-mcp: example flow ${flowPath}, facts ${factsPath}\n`);
   }
-  const defaultPeople = join(homedir(), ".mowa", "people.keys");
-  const peoplePath = flags.people ? resolve(flags.people) : existsSync(defaultPeople) ? defaultPeople : undefined;
-  if (peoplePath && !existsSync(peoplePath)) fail(`no people file ${peoplePath}`);
+  // The people file is the host's setting, chosen when it serves and kept with its records.
+  // People's commands use that one: a per-command --people would let whoever runs
+  // the command, an agent with a shell included, name a file holding its own key.
+  const db = new DatabaseSync(dbPath);
+  const config = new SqliteStorage(db);
+  let peoplePath: string | undefined;
+  if (withFlow) {
+    const defaultPeople = join(homedir(), ".mowa", "people.keys");
+    peoplePath = flags.people ? resolve(flags.people) : existsSync(defaultPeople) ? defaultPeople : undefined;
+    if (peoplePath && !existsSync(peoplePath)) fail(`no people file ${peoplePath}`);
+    config.setConfig("peopleFile", peoplePath ?? null);
+  } else {
+    if (flags.people) fail("--people is the host's setting: give it to 'serve', which records it; people's commands use that file.", 2);
+    peoplePath = config.getConfig("peopleFile") ?? undefined;
+    if (peoplePath && !existsSync(peoplePath)) fail(`refused: the host's people file ${peoplePath} is missing. Nothing was recorded.`, 1);
+  }
   const people = peoplePath ? await peopleKeys([peoplePath], await import("@mowaos/verify")) : undefined;
   opened.db = dbPath;
   opened.facts = factsPath;
   opened.people = peoplePath;
   try {
-    return await AgentHost.open({ db: new DatabaseSync(dbPath), kernel, flow, factsPath, people });
+    return await AgentHost.open({ db, kernel, flow, factsPath, people });
   } catch (err) {
     fail((err as Error).message);
   }
@@ -324,9 +342,22 @@ async function personSigner(host: AgentHost, flags: Record<string, string>, case
 }
 
 /**
- * Warns when a file the agent must not change is writable by this OS user
+ * Whether a file the agent must not change can be changed by this OS user
  * (host-contract.md, section 7): an agent with a shell running as the same user could edit it.
  */
+function agentReachable(path: string | undefined): boolean {
+  if (!path || !existsSync(path)) return false;
+  let writable = false;
+  try {
+    accessSync(path, constants.W_OK);
+    writable = true;
+  } catch {
+    writable = false;
+  }
+  return writable || (typeof process.getuid === "function" && statSync(path).uid === process.getuid());
+}
+
+/** Warns when a file the agent must not change can be changed by this OS user. */
 function warnIfAgentReachable(what: string, path: string | undefined): void {
   if (!path || !existsSync(path)) return;
   let writable = false;
@@ -424,10 +455,25 @@ async function main(): Promise<void> {
     }
     case "serve": {
       const host = await openHost(flags, true);
+      // With its own OS user able to change the record, the facts or the people file, an
+      // agent running as that user with a shell can approve, set facts or sign as a person.
+      // The terminal check on people's commands only raises the bar. So serving real work
+      // that way is refused unless asked for; the example (synthetic data) only warns.
+      const reachable = [
+        ["database", opened.db],
+        ["people file", opened.people],
+        ...(!flags.example || flags.facts ? [["facts file", opened.facts]] : []),
+      ].filter(([, path]) => agentReachable(path)) as [string, string][];
+      if (reachable.length && !flags.example && flags["allow-same-user"] !== "true") {
+        fail(
+          `refused: this OS user can change the ${reachable.map(([what, path]) => `${what} ${path}`).join(", ")}. An agent running as this user ` +
+            `with a shell could then approve, set facts or sign as a person. Run 'serve' as an OS user the agent is not, owning these ` +
+            `files; or, where no agent has a shell, add --allow-same-user.`,
+          2
+        );
+      }
       process.stderr.write(`mowa-mcp ${VERSION}: serving on stdio (kernel ${host.kernelVersion()})\n`);
-      warnIfAgentReachable("database", opened.db);
-      warnIfAgentReachable("people file", opened.people);
-      if (!flags.example || flags.facts) warnIfAgentReachable("facts file", opened.facts);
+      for (const [what, path] of reachable) warnIfAgentReachable(what, path);
       await serveStdio(new McpServer(host, { name: "mowa-mcp", version: VERSION }));
       return;
     }

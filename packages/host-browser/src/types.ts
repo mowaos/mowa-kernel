@@ -216,6 +216,27 @@ export interface VerificationBundle {
   contextData: Record<string, unknown>;
   /** Anchors for these sessions (docs/anchoring.md, section 5). Present only when there are any. */
   anchors?: BundleAnchor[];
+  /**
+   * People's confirm and reject decisions on these sessions' effects, signed or not
+   * (docs/person-signatures.md, section 4; since 0.11.0). Supplied by the host, which
+   * keeps them; present only when there are any.
+   */
+  effectDecisions?: BundleEffectDecision[];
+}
+
+/** One person's confirm or reject of an effect, as a bundle carries it. */
+export interface BundleEffectDecision {
+  sessionId: string;
+  effectId: string;
+  /** The step that produced the effect. */
+  transitionId: string;
+  decision: "CONFIRM" | "REJECT";
+  /** Who decided, as the host recorded it (a `person:` id), or null if it did not know. */
+  by: string | null;
+  at: number;
+  /** keyId and base64 Ed25519 signature of the effect-decision message, when signed. */
+  personKey?: string;
+  personSig?: string;
 }
 
 /** One anchor, as issued and as carried in a bundle (docs/anchoring.md, section 5). */

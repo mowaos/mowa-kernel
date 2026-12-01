@@ -1,5 +1,5 @@
 {
-  "description": "Person signature test vectors (docs/person-signatures.md), since 0.10.1. Messages are canonical JSON (hashing-spec.md), signed with Ed25519 (RFC 8032). The key below is TEST ONLY: its seed is published here, so anyone can sign with it.",
+  "description": "Person signature test vectors (docs/person-signatures.md), since 0.10.1; the step signature binds the case state since 0.11.0. Messages are canonical JSON (hashing-spec.md), signed with Ed25519 (RFC 8032). The key below is TEST ONLY: its seed is published here, so anyone can sign with it.",
   "testKey": {
     "note": "TEST ONLY. seed = SHA-256(\"mowa person signature test key 1 - TEST ONLY\").",
     "seed": "8327464d5245f32ba16d17e3a7e5d2b33c5a23b3f9cb1c64dc83907d9b5f96e4",
@@ -25,12 +25,21 @@
       }
     },
     "eventHash": "bd367f3fdcb52d821bc3f31d111f3f489c7826076692c36c8e8e26c125b57096",
-    "message": "{\"eventHash\":\"bd367f3fdcb52d821bc3f31d111f3f489c7826076692c36c8e8e26c125b57096\",\"type\":\"mowa.person-signature/1\"}",
-    "signature": "Zd7C0isFTkjlmjVbBC+pt+Vfj2YE65iVoljckAqSoogK9lclcE9rCDPInorwkIp6HtXM99RY8VoctAZo+0wcCA==",
+    "message": "{\"eventHash\":\"bd367f3fdcb52d821bc3f31d111f3f489c7826076692c36c8e8e26c125b57096\",\"prevResultHash\":\"6f1c3f0d8a2b4e5c7d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e\",\"sessionId\":\"case-1\",\"type\":\"mowa.person-signature/2\"}",
+    "signature": "xwlV2IiBKZI4ED0DpDNvRtWrjObUn2s6pdMvkikzOSzpnoFxCeAeEVTBmIIqc1SXQQ8K2rc5zVAh0JbOCfh3Bg==",
     "contextRefs": {
       "personKey": "5d6cfea644f3e3befc65e38c0a9e2435899b5b72ef6fe22614e83b0a5472e2c1",
-      "personSig": "Zd7C0isFTkjlmjVbBC+pt+Vfj2YE65iVoljckAqSoogK9lclcE9rCDPInorwkIp6HtXM99RY8VoctAZo+0wcCA=="
-    }
+      "personSig": "xwlV2IiBKZI4ED0DpDNvRtWrjObUn2s6pdMvkikzOSzpnoFxCeAeEVTBmIIqc1SXQQ8K2rc5zVAh0JbOCfh3Bg=="
+    },
+    "note": "Since 0.11.0: the person signs the event and the case state they acted on (mowa.person-signature/2).",
+    "sessionId": "case-1",
+    "prevResultHash": "6f1c3f0d8a2b4e5c7d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e"
+  },
+  "stepEventOnly": {
+    "note": "The 0.10.1 form (mowa.person-signature/1): the event alone. Verifiers report it as EVENT_ONLY.",
+    "eventHash": "bd367f3fdcb52d821bc3f31d111f3f489c7826076692c36c8e8e26c125b57096",
+    "message": "{\"eventHash\":\"bd367f3fdcb52d821bc3f31d111f3f489c7826076692c36c8e8e26c125b57096\",\"type\":\"mowa.person-signature/1\"}",
+    "signature": "Zd7C0isFTkjlmjVbBC+pt+Vfj2YE65iVoljckAqSoogK9lclcE9rCDPInorwkIp6HtXM99RY8VoctAZo+0wcCA=="
   },
   "effectDecision": {
     "effectId": "0123456789abcdef0123456789abcdef",

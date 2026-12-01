@@ -176,7 +176,7 @@ or claims to describe this bundle, and is wrong.
 PASS:
 
 ```
-PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.10.1).
+PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.11.0).
   Steps not covered by a trusted anchor show internal consistency only.
   - case-alpha: 7 steps (v6, resultHash …)
 ANCHORED

@@ -39,23 +39,29 @@ To put your own agent on the same flow, add this to your MCP client:
 2. **Write the facts the host supplies**, as JSON, for example
    `{ "policy:allowlist": "PASS", "policy:budget": "FAIL" }`. They are read on every
    decision, so you can change them while the agent works.
-3. **Add the server to your MCP client:**
+3. **Add the server to your MCP client**, running as an OS user the agent is not (here
+   `mowa`, which owns the flow, the facts file and the database):
 
    ```json
    {
      "mcpServers": {
        "mowa": {
-         "command": "npx",
-         "args": ["-y", "@mowaos/mcp", "serve", "--flow", "/path/outside/the/agent/workspace/flow.json", "--facts", "/path/outside/the/agent/workspace/facts.json"]
+         "command": "sudo",
+         "args": ["-u", "mowa", "npx", "-y", "@mowaos/mcp", "serve", "--flow", "/srv/mowa/flow.json", "--facts", "/srv/mowa/facts.json", "--db", "/srv/mowa/mcp.db"]
        }
      }
    }
    ```
 
+   Since 0.11.0, `serve` refuses to run when its own OS user can change the database, the
+   facts file or the people file: an agent with a shell running as that user could
+   change them. Where the agent has no shell (no command-running tool), you can run it as
+   yourself with `--allow-same-user`. `serve --example` only warns.
+
 4. **Review and act as a person** in a terminal, on the same cases:
 
    ```bash
-   npx @mowaos/mcp cases
+   sudo -u mowa npx @mowaos/mcp cases --db /srv/mowa/mcp.db     # people's commands, as the server's user
    npx @mowaos/mcp show case-1a2b3c4d5e6f
    npx @mowaos/mcp act case-1a2b3c4d5e6f APPROVE_CALL --as HUMAN
    npx @mowaos/mcp confirm <effectId>          # prints a receipt
@@ -76,8 +82,9 @@ the agent cannot write.** A coding agent can edit files in its working folder. I
 could edit its own facts, the checks that depend on them would mean nothing. An agent
 with a shell that runs as your OS user can also reach files outside that folder, so the
 safest setup runs `mowa-mcp serve` as an OS user the agent is not, and gives the agent
-only the stdio pipe. `serve` warns when its own user can change the database or the
-facts file, and each decision records the facts file's SHA-256
+only the stdio pipe. `serve` refuses (since 0.11.0) when its own user can change the
+database, the facts file or the people file, unless you pass `--allow-same-user`, and
+each decision records the facts file's SHA-256
 (`contextRefs.factsFile`), so an edited facts file shows in the record.
 
 ## Anchors (since 0.7.0)
@@ -114,16 +121,20 @@ npx @mowaos/mcp confirm <effectId> --key ~/.mowa/person-key.json
 npx @mowaos/mcp verify bundle.json --people people.keys --require-person-signatures
 ```
 
-- With a people file (`--people`, default `~/.mowa/people.keys` if present), `act` as a
-  person, `confirm` and `reject` are refused unless signed by a key listed for that
-  person. The actor id comes from the key.
+- With a people file (`serve --people <file>`, default `~/.mowa/people.keys` if present),
+  `act` as a person, `confirm` and `reject` are refused unless signed by a key listed for
+  that person. The actor id comes from the key. `serve` records the file; people's
+  commands use it and refuse a `--people` of their own (since 0.11.0).
+- Since 0.11.0 a signature covers the step and the case state it was given in (the
+  session and its previous result hash), so it cannot be recorded later in another state.
 - The key file is encrypted under the passphrase (scrypt, then AES-256-GCM) and readable
   only by its owner. An agent that can read it still cannot sign.
-- Keep the people file where the agent cannot write, like the facts file: `serve` warns
+- Keep the people file where the agent cannot write, like the facts file: `serve` refuses
   when it can. Verifiers use their own copy of the keys, so a host's list is not what
   they rely on.
-- The signature is in the step's `contextRefs`, inside the hash chain. A signed confirm or
-  reject is kept with the effect.
+- The signature is in the step's `contextRefs`, inside the hash chain. Every confirm and
+  reject is kept, signed or not, and exported in the bundle's `effectDecisions`, so a
+  verifier with `--require-person-signatures` checks those decisions too.
 - For scripts where no agent has a shell, `MOWA_MCP_UNATTENDED=1` reads the passphrase
   from `MOWA_PERSON_KEY_PASSPHRASE`.
 

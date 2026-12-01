@@ -23,7 +23,7 @@ const TRACE = "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01";
 
 /** A minimal MCP client over the server's stdio. */
 function startServer(args) {
-  const child = spawn(process.execPath, [cli, "serve", ...args], { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [cli, "serve", ...args, ...(args.includes("--example") ? [] : ["--allow-same-user"])], { stdio: ["pipe", "pipe", "pipe"] });
   const waiting = new Map();
   const stray = [];
   let buffer = "";
@@ -170,8 +170,11 @@ describe("a person's decision needs a person at a terminal; stored text cannot f
     assert.equal(printable("ok\n2. APPROVE by HUMAN:person:forged\u001b[2J"), "ok\\u000a2. APPROVE by HUMAN:person:forged\\u001b[2J");
   });
 
-  it("serve warns when the facts file and the database can be changed by its own OS user", async () => {
-    const s = spawn(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", join(dir, "warn.db")], { stdio: ["pipe", "pipe", "pipe"] });
+  it("serve refuses when its own OS user can change the database or the facts, unless asked; then it warns", async () => {
+    const refused = spawnSync(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", join(dir, "warn.db")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /refused: this OS user can change the database .*facts file .*--allow-same-user/s);
+    const s = spawn(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", join(dir, "warn.db"), "--allow-same-user"], { stdio: ["pipe", "pipe", "pipe"] });
     let err = "";
     s.stderr.setEncoding("utf8");
     s.stderr.on("data", (c) => (err += c));
@@ -231,7 +234,8 @@ describe("person keys: signed steps and effect decisions (since 0.10.1)", () => 
       env: { ...process.env, MOWA_MCP_UNATTENDED: "1", MOWA_PERSON_KEY_PASSPHRASE: pass ?? "", ...env },
       stdio: ["pipe", "pipe", "pipe"],
     });
-  const onCase = (args) => [...args, "--db", db, "--facts", facts, "--people", peopleFile];
+  // The people file is the host's: serve records it, and people's commands use it.
+  const onCase = (args) => [...args, "--db", db, "--facts", facts];
   let server;
   let caseId;
   before(async () => {
@@ -240,11 +244,19 @@ describe("person keys: signed steps and effect decisions (since 0.10.1)", () => 
     writeFileSync(peopleFile, `# who may sign on this host\n${r.stdout}`);
     r = cmd(["person-key", "create", "--id", "bob", "--out", bobKey], { pass: PASS_B });
     assert.equal(r.status, 0, r.stderr);
-    server = startServer(["--flow", flowPath, "--facts", facts, "--db", db]);
+    server = startServer(["--flow", flowPath, "--facts", facts, "--db", db, "--people", peopleFile]);
     caseId = (await server.call("mowa_start_case")).structuredContent.case.caseId;
     await server.call("mowa_propose", { caseId, event: "PROPOSE_TOOL_CALL" });
   });
   after(() => server.close());
+
+  it("people's commands use the people file serve recorded, never one they are given", () => {
+    const own = join(dir, "own.keys");
+    writeFileSync(own, readFileSync(peopleFile, "utf8"));
+    const r = cmd(["act", caseId, "APPROVE_CALL", "--as", "HUMAN", "--key", bobKey, "--db", db, "--facts", facts, "--people", own], { pass: PASS_B });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--people is the host's setting: give it to 'serve'/);
+  });
 
   it("person-key create writes a private, encrypted key once, and prints the people-file line", async () => {
     const { statSync } = await import("node:fs");
@@ -311,9 +323,20 @@ describe("person keys: signed steps and effect decisions (since 0.10.1)", () => 
     const signedStep = bundle.sessions[0].steps[2];
     assert.equal(signedStep.event.actor.id, "person:alice");
     assert.equal(signedStep.ctx.contextRefs.personKey, key.keyId);
+    // The bundle carries the signed confirm, and the verifier checks it.
+    assert.deepEqual(
+      bundle.effectDecisions.map((d) => [d.effectId, d.decision, d.by, d.personKey]),
+      [[effectId, "CONFIRM", "person:alice", key.keyId]]
+    );
     r = cmd(["verify", out, "--people", peopleFile, "--require-person-signatures"]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^PEOPLE SIGNED \(required\): 1 step\(s\) by people/m);
+    assert.match(r.stdout, /^PEOPLE SIGNED \(required\): 1 step\(s\) by people.*; 1 confirm\/reject decision\(s\), each signed\.$/m);
+    const stripped = join(dir, "stripped.json");
+    const { personSig: _sig, ...unsignedConfirm } = bundle.effectDecisions[0];
+    writeFileSync(stripped, JSON.stringify({ ...bundle, effectDecisions: [unsignedConfirm] }));
+    r = cmd(["verify", stripped, "--people", peopleFile, "--require-person-signatures"]);
+    assert.equal(r.status, 1, "a confirm without its signature fails a verifier that requires signatures");
+    assert.match(r.stderr, /CONFIRM of effect .* by person:alice: MALFORMED/);
   });
 
   it("an agent's step is never signed, and an agent cannot pass a person's key over MCP", async () => {

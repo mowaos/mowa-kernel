@@ -41,16 +41,21 @@ CREATE INDEX IF NOT EXISTS anchors_by_session ON anchors (session_id, version, t
 CREATE TABLE IF NOT EXISTS effect_signatures (
   effect_id TEXT NOT NULL, decision TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS effect_signatures_by_effect ON effect_signatures (effect_id, at);
+CREATE TABLE IF NOT EXISTS host_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
-/** A person's signed confirm or reject of an effect (docs/person-signatures.md, section 4). */
+/**
+ * A person's confirm or reject of an effect (docs/person-signatures.md, section 4): every
+ * decision is kept, signed or not, and exported in the bundle (since 0.11.0).
+ */
 export interface EffectSignature {
   effectId: string;
   decision: "CONFIRM" | "REJECT";
-  actorId: string;
-  keyId: string;
-  /** Base64 Ed25519 signature of effectDecisionMessage(effectId, decision, transitionId). */
-  signature: string;
+  /** Who decided: the signer's actor id, or null when the decision was not signed. */
+  actorId: string | null;
+  keyId?: string;
+  /** Base64 Ed25519 signature of effectDecisionMessage(effectId, decision, transitionId), when signed. */
+  signature?: string;
   at: number;
 }
 
@@ -277,6 +282,17 @@ export class SqliteStorage implements MowaStorage {
     this.db
       .prepare("INSERT INTO effect_signatures (effect_id, decision, at, json) VALUES (?, ?, ?, ?)")
       .run(sig.effectId, sig.decision, sig.at, JSON.stringify(sig));
+  }
+
+  /** The host's own settings, kept with its records (for example the people file `serve` uses). */
+  getConfig(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM host_config WHERE key = ?").get(key) as { value?: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setConfig(key: string, value: string | null): void {
+    if (value === null) this.db.prepare("DELETE FROM host_config WHERE key = ?").run(key);
+    else this.db.prepare("INSERT INTO host_config (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
   }
 
   effectSignatures(effectId: string): EffectSignature[] {

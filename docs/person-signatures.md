@@ -1,7 +1,10 @@
 # Person signatures
 
 Since 0.10.1. A person signs the steps they take with their own Ed25519 key, and a
-verifier checks those signatures against keys it trusts for that person.
+verifier checks those signatures against keys it trusts for that person. Since 0.11.0 a
+step's signature also binds the case state it was given in (section 2), and people's
+confirm and reject decisions travel in the bundle, signed, so verifiers check them too
+(section 4).
 
 The kernel records who acted as the host reports it (`event.actor`). Without signatures,
 anyone who can write the host's store, or run the host's commands as its OS user, can
@@ -36,13 +39,22 @@ bundle. Small-order and non-canonical keys are refused, as for anchors.
 The person signs the UTF-8 bytes of this canonical JSON ([hashing-spec.md](hashing-spec.md)):
 
 ```json
-{"eventHash":"<eventHash of the step's event>","type":"mowa.person-signature/1"}
+{"eventHash":"<eventHash of the step's event>","prevResultHash":"<resultHash of the session's previous step, or null>","sessionId":"<session id>","type":"mowa.person-signature/2"}
 ```
 
-`eventHash` is the step's event hash (hashing-spec.md), so the signature covers the event
-type, the case, the actor, the time, the idempotency key and the payload. The host
-computes it before calling the kernel, and puts two entries in the step's
-`ctx.contextRefs`:
+- `eventHash` is the step's event hash (hashing-spec.md), so the signature covers the
+  event type, the case, the actor, the time, the idempotency key and the payload.
+- `sessionId` and `prevResultHash` name the case state the person acted on: the session,
+  and the result hash of its latest step when they signed (the `expect` they saw), or
+  `null` for a step that starts a session. A host cannot record the signed step later, in
+  another state (after a fact changed, or after other steps): the signature would not fit
+  the step before it.
+
+A host takes a signed step only at the version it was signed for (it passes the same
+`expect`); a step recorded anywhere else fails verification as `SIGNATURE_INVALID`.
+
+The host computes the message before calling the kernel, and puts two entries in the
+step's `ctx.contextRefs`:
 
 | Key | Value |
 | --- | --- |
@@ -58,7 +70,8 @@ For each step whose actor id starts with `person:`, and for any step that carrie
 
 | Result | Meaning |
 | --- | --- |
-| `OK` | Signed by a key trusted for this step's actor id, and the signature verifies (strict: canonical `S < L`, `R` not of small order) |
+| `OK` | Signed by a key trusted for this step's actor id, over the event and the state it was taken in (`/2`), and the signature verifies (strict: canonical `S < L`, `R` not of small order) |
+| `EVENT_ONLY` | A valid 0.10.1 signature (`mowa.person-signature/1`, over `{"eventHash", "type"}` alone): it proves the event, not the state it was given in. Not a failure; not enough when signatures are required |
 | `MISSING` | A person's step with no signature |
 | `UNTRUSTED` | Signed, but by no key trusted for this actor id |
 | `MALFORMED` | `personKey` is not 64 lowercase hex characters, or `personSig` is missing |
@@ -68,10 +81,10 @@ The verdict, reported apart from integrity and anchoring:
 
 | Verdict | When | Exit code |
 | --- | --- | --- |
-| `PEOPLE SIGNED` | Every person's step is `OK` | 0 |
-| `PEOPLE UNSIGNED` | Some are `MISSING` or `UNTRUSTED`, none failed | 0, or 1 with `--require-person-signatures` |
+| `PEOPLE SIGNED` | Every person's step, and every decision in the bundle, is `OK` | 0 |
+| `PEOPLE UNSIGNED` | Some are `MISSING`, `UNTRUSTED` or `EVENT_ONLY`, none failed | 0, or 1 with `--require-person-signatures` |
 | `PEOPLE NOT CHECKED` | No `--people` keys were given | 0 (and `--require-person-signatures` without `--people` is a usage error, exit 2) |
-| `PEOPLE FAIL` | A step is `MALFORMED` or `SIGNATURE_INVALID`, or a requirement is not met | 1 |
+| `PEOPLE FAIL` | A step or decision is `MALFORMED` or `SIGNATURE_INVALID`, a decision is `NOT_IN_RECORD` or `DUPLICATE`, or a requirement is not met | 1 |
 
 `UNTRUSTED` is not a failure on its own, as for anchors: a signature by a key you do not
 know is simply not evidence. Require signatures when you rely on them.
@@ -81,16 +94,36 @@ know is simply not evidence. Require signatures when you rely on them.
 
 ## 4. Confirming and rejecting effects
 
-A person's confirm or reject of an effect (host-contract.md, section 5) is not a step, so
-the bundle does not carry it. A host that holds person keys SHOULD still require it to be
-signed, over the UTF-8 bytes of:
+A person's confirm or reject of an effect (host-contract.md, section 5) is not a step. Its
+signature is over the UTF-8 bytes of:
 
 ```json
-{"decision":"CONFIRM","effectId":"<effect id>","transitionId":"<step that decided the effect>","type":"mowa.effect-decision/1"}
+{"decision":"CONFIRM","effectId":"<effect id>","transitionId":"<step that produced the effect>","type":"mowa.effect-decision/1"}
 ```
 
-with `decision` either `CONFIRM` or `REJECT`. The host checks the signature against its
-people file before it applies the decision, and keeps it with the effect.
+with `decision` either `CONFIRM` or `REJECT`. A host that holds person keys checks it
+against its people file before it applies the decision, and keeps the decision.
+
+**In the bundle** (since 0.11.0). The host lists the decisions it kept, signed or not, in
+the bundle's optional `effectDecisions`:
+
+| Field | Value |
+| --- | --- |
+| `sessionId`, `effectId`, `transitionId` | The effect, and the step that produced it |
+| `decision` | `CONFIRM` or `REJECT` |
+| `by` | Who decided, as the host recorded it (a `person:` id), or `null` |
+| `at` | When, as the host recorded it |
+| `personKey`, `personSig` | keyId and signature, when the decision was signed |
+
+A verifier checks each decision as it checks a step (`OK`, `MISSING`, `UNTRUSTED`,
+`MALFORMED`, `SIGNATURE_INVALID`), and also that the effect came from that step in the
+record (otherwise `NOT_IN_RECORD`) and has one decision only (otherwise `DUPLICATE`).
+`--require-person-signatures` requires every listed decision to be `OK`.
+
+What this does not show: the effect's outcome is the host's (the bundle carries no outbox
+status), and a host can leave a decision out. A verifier then sees an effect with no
+decision, not a forged one; a host that keeps every decision, as `@mowaos/mcp` does,
+lists them all.
 
 ## 5. What a signature proves, and what it does not
 
@@ -107,16 +140,26 @@ people file before it applies the decision, and keeps it with the effect.
   `person:<name>`, encrypted under a passphrase (scrypt, then AES-256-GCM), in a file
   only its owner can read (default `~/.mowa/person-key.json`). It prints the people-file
   line.
-- With a people file (`--people`, default `~/.mowa/people.keys` if present), `act` as a
-  person, `confirm` and `reject` must be signed: `--key <file>`, and the person types the
-  passphrase in a terminal. An agent with a shell can read the key file, but cannot sign
-  without the passphrase. The host refuses a key that is not in its people file.
-- Keep the people file where the agent cannot write it: an agent that can add its own key
-  to the host's list can sign as that person on that host. A verifier's own list is what
-  makes the check independent of the host.
+- With a people file, `act` as a person, `confirm` and `reject` must be signed:
+  `--key <file>`, and the person types the passphrase in a terminal. An agent with a shell
+  can read the key file, but cannot sign without the passphrase. The host refuses a key
+  that is not in its people file.
+- The people file is the host's setting (since 0.11.0): `serve --people <file>` (default
+  `~/.mowa/people.keys` if present) records it with the host's records, and people's
+  commands use that file. They refuse `--people`: whoever runs them, an agent with a shell
+  included, could otherwise name a file holding a key of its own.
+- `serve` refuses to run when its own OS user can change the database, the facts file or
+  the people file (since 0.11.0), unless given `--allow-same-user`; `serve --example`
+  (synthetic data) only warns. An agent with a shell running as that user could otherwise
+  approve, set facts or add its own key. The terminal check on people's commands raises
+  the bar; it is not a boundary (a pseudo-terminal passes it). The boundaries are a
+  separate OS user for `serve`, and a verifier's own list of keys, with
+  `--require-person-signatures`, which is what makes the check independent of the host.
+- Every confirm and reject is kept, signed or not, and exported in `effectDecisions`.
 
 ## 7. Test vectors
 
 [vectors/person-signature.json](vectors/person-signature.json) holds a test key (its seed
-is published: TEST ONLY), an event, its `eventHash`, the signed bytes and the signature,
-and the same for an effect decision.
+is published: TEST ONLY), an event, its `eventHash`, the state it was signed in, the signed
+bytes and the signature (`step`, the `/2` form), the same event's 0.10.1 signature
+(`stepEventOnly`), and an effect decision.

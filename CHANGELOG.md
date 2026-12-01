@@ -4,6 +4,45 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.11.0 (unreleased)
+
+People's signatures bind the case state, and people's decisions on effects can be checked
+from the bundle. Decisions are unchanged: every `flowHash`, `decisionHash`, `factsHash`,
+identifier and outbox entry in the spec vector is the same as in 0.10.1. As on every
+release, `kernelVersion` in audit records changes (to `0.11.0`), and with it each
+`resultHash`. Bundles recorded with 0.10.1 verify with `npx @mowaos/verify@0.10.1`.
+
+This is a contract change to person signatures (a minor version before 1.0):
+
+- **A step's signature binds the state it was given in.** `mowa.person-signature/2` signs
+  the event and the case state the person acted on: the session id and the previous
+  step's `resultHash` (their `expect`). A host can no longer record a signed step later,
+  in another state; it then fails as `SIGNATURE_INVALID`. A 0.10.1 signature
+  (`mowa.person-signature/1`, over the event alone) still checks, reported as
+  `EVENT_ONLY`: not a failure, but not enough for `--require-person-signatures`.
+  `personSignatureMessage(event, { sessionId, prevResultHash })`; without the second
+  argument, the 0.10.1 form.
+- **Confirm and reject decisions travel in the bundle.** A bundle may carry
+  `effectDecisions` (effect, step, decision, who, when, and the signature when signed).
+  `@mowaos/verify` checks each as it checks a step, and that the effect came from that
+  step and has one decision only (`NOT_IN_RECORD`, `DUPLICATE`); with
+  `--require-person-signatures`, every listed decision must be signed. A host can still
+  leave a decision out: the verifier then sees an effect with no decision, not a forged
+  one. The report's `people` gains `decisions`.
+- **`@mowaos/mcp`:**
+  - `serve` refuses to run when its own OS user can change the database, the facts file or
+    the people file, unless given `--allow-same-user`; `serve --example` only warns. The
+    terminal check on people's commands raises the bar; a pseudo-terminal passes it, so it
+    is not a boundary.
+  - The people file is the host's setting: `serve --people` records it with the host's
+    records, and people's commands use it, refusing a `--people` of their own.
+  - People sign in the `/2` form; every confirm and reject is kept, signed or not, and
+    exported in `effectDecisions`.
+- `@mowaos/host-browser`: `VerificationBundle` gains the optional `effectDecisions`
+  (`BundleEffectDecision`).
+- Spec vector `docs/vectors/person-signature.json`: `step` is now the `/2` form (with its
+  `sessionId` and `prevResultHash`); `stepEventOnly` keeps the 0.10.1 signature.
+
 ## 0.10.1 (2026-11-30)
 
 Who acted, and what a PASS shows. Decisions are unchanged: every `flowHash`,

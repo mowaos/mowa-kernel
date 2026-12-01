@@ -36,19 +36,25 @@ const sig = (priv, message) => sign(null, message, priv).toString("base64");
 
 describe("person signature vectors (docs/vectors/person-signature.json)", () => {
   it("rebuilds the signed bytes, the keyId, and checks both signatures", async () => {
-    assert.equal(utf8(personSignatureMessage(V.step.event)), V.step.message);
+    const state = { sessionId: V.step.sessionId, prevResultHash: V.step.prevResultHash };
+    assert.equal(utf8(personSignatureMessage(V.step.event, state)), V.step.message);
     const key = await personKey(V.testKey.actorId, V.testKey.publicKey);
     assert.equal(key.keyId, V.testKey.keyId);
-    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event), V.step.signature), true);
+    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event, state), V.step.signature), true);
+    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event, { ...state, prevResultHash: null }), V.step.signature), false, "the signature covers the state it was given in");
+    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event, { ...state, sessionId: "case-2" }), V.step.signature), false, "and the session");
+    // The 0.10.1 form, over the event alone, still checks.
+    assert.equal(utf8(personSignatureMessage(V.step.event)), V.stepEventOnly.message);
+    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event), V.stepEventOnly.signature), true);
     const e = V.effectDecision;
     assert.equal(utf8(effectDecisionMessage(e.effectId, e.decision, e.transitionId)), e.message);
     assert.equal(await checkPersonSignature(key, effectDecisionMessage(e.effectId, e.decision, e.transitionId), e.signature), true);
     assert.equal(await checkPersonSignature(key, effectDecisionMessage(e.effectId, "REJECT", e.transitionId), e.signature), false, "a confirm's signature is not a reject's");
 
     const changed = { ...V.step.event, payload: { ticket: "T-2" } };
-    assert.equal(await checkPersonSignature(key, personSignatureMessage(changed), V.step.signature), false, "the signature covers the payload");
-    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event), "AAAA"), false);
-    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event), "not base64!"), false);
+    assert.equal(await checkPersonSignature(key, personSignatureMessage(changed, state), V.step.signature), false, "the signature covers the payload");
+    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event, state), "AAAA"), false);
+    assert.equal(await checkPersonSignature(key, personSignatureMessage(V.step.event, state), "not base64!"), false);
     assert.deepEqual(parsePeopleFile(`# people\n${V.testKey.peopleLine}\n\n`), [[V.testKey.actorId, V.testKey.publicKey]]);
   });
 
@@ -66,7 +72,7 @@ function flow() {
     nodes: {
       OPEN: { id: "OPEN", type: "t", tier: "T1", transitions: { REVIEW: { to: "REVIEWED", allowedActors: ["HUMAN"] } } },
       REVIEWED: { id: "REVIEWED", type: "t", tier: "T1", transitions: { APPROVE: { to: "DONE", allowedActors: ["HUMAN"] } } },
-      DONE: { id: "DONE", type: "t", tier: "T1", terminal: true },
+      DONE: { id: "DONE", type: "t", tier: "T1", terminal: true, onEnter: [{ kind: "notify", payload: {} }] },
     },
   };
 }
@@ -88,8 +94,10 @@ async function bundleOf(signers) {
     const contextRefs = {};
     if (s?.priv) {
       const signed = s.wrong ? { ...event, payload: { other: true } } : event;
+      // The state the person saw: this session and its latest result hash (or another, to test).
+      const prevResultHash = s.prevFrom !== undefined ? s.prevFrom : ((await storage.getSession("S")).lastResultHash ?? null);
       contextRefs.personKey = keyIdOf(s.priv);
-      contextRefs.personSig = sig(s.priv, personSignatureMessage(signed));
+      contextRefs.personSig = sig(s.priv, s.v1 ? personSignatureMessage(signed) : personSignatureMessage(signed, { sessionId: "S", prevResultHash }));
     }
     if (s?.refs) Object.assign(contextRefs, s.refs);
     await host.advanceSession({ sessionId: "S", event, ctx: { asOf: ts, contextRefs } });
@@ -164,6 +172,52 @@ describe("person signatures in a bundle", () => {
     assert.equal(r.people.steps[1].result, "SIGNATURE_INVALID");
   });
 
+  it("EVENT_ONLY for a 0.10.1 signature over the event alone: not refused, but not enough when required", async () => {
+    const bundle = await bundleOf([alice, { ...alice, v1: true }]);
+    let r = await verifyBundle(bundle, { people: await people() });
+    assert.deepEqual(r.people.steps.map((s) => s.result), ["OK", "EVENT_ONLY"]);
+    assert.equal(r.people.verdict, "UNSIGNED");
+    assert.match(r.people.reason, /0\.10\.1 form, over the event alone/);
+    r = await verifyBundle(bundle, { people: await people(), requirePersonSignatures: true });
+    assert.equal(r.ok, false);
+  });
+
+  it("a signature given in one case state does not fit another, so a host cannot record it later", async () => {
+    // Alice signs APPROVE as if the case were still at its start: recorded after REVIEW, it does not fit.
+    const r = await verifyBundle(await bundleOf([alice, { ...alice, prevFrom: null }]), { people: await people() });
+    assert.equal(r.integrityOk, true);
+    assert.equal(r.people.steps[1].result, "SIGNATURE_INVALID");
+    assert.equal(r.people.verdict, "SIGNATURE_FAIL");
+  });
+
+  it("confirm and reject decisions in the bundle are checked like steps", async () => {
+    const base = await bundleOf([alice, alice]);
+    const last = base.sessions[0].steps.at(-1).commit;
+    const effectId = last.outbox[0].id;
+    const transitionId = last.audit.transitionId;
+    const decision = (over = {}, signer = ALICE, signedDecision = "CONFIRM") => ({
+      sessionId: "S", effectId, transitionId, decision: "CONFIRM", by: "person:alice", at: 4,
+      personKey: keyIdOf(signer), personSig: sig(signer, effectDecisionMessage(effectId, signedDecision, transitionId)), ...over,
+    });
+    const check = async (decisions, required = false) => verifyBundle({ ...base, effectDecisions: decisions }, { people: await people(), requirePersonSignatures: required });
+
+    let r = await check([decision()], true);
+    assert.equal(r.ok, true, JSON.stringify(r.people));
+    assert.deepEqual(r.people.decisions.map((d) => d.result), ["OK"]);
+
+    const { personKey: _k, personSig: _s, ...unsigned } = decision();
+    r = await check([unsigned]);
+    assert.deepEqual([r.people.decisions[0].result, r.people.verdict, r.ok], ["MISSING", "UNSIGNED", true]);
+    assert.equal((await check([unsigned], true)).ok, false, "required: an unsigned confirm fails");
+
+    assert.equal((await check([decision({}, MALLORY)])).people.decisions[0].result, "UNTRUSTED");
+    assert.equal((await check([decision({}, ALICE, "REJECT")])).people.decisions[0].result, "SIGNATURE_INVALID", "a reject's signature is not a confirm's");
+    assert.equal((await check([decision({ effectId: "f".repeat(32) })])).people.decisions[0].result, "NOT_IN_RECORD");
+    r = await check([decision(), decision({ decision: "REJECT" }, ALICE, "REJECT")]);
+    assert.deepEqual(r.people.decisions.map((d) => d.result), ["DUPLICATE", "DUPLICATE"], "one decision per effect");
+    assert.equal(r.people.verdict, "SIGNATURE_FAIL");
+  });
+
   it("evaluatePeople needs no kernel and ignores malformed shapes", async () => {
     const r = await evaluatePeople({ sessions: [null, { sessionId: "x", steps: [null, { event: "no" }] }] }, { people: await people() });
     assert.equal(r.verdict, "SIGNED");
@@ -190,7 +244,7 @@ describe("mowa-verify --people", () => {
 
       r = run(signed, "--people", file, "--require-person-signatures");
       assert.equal(r.status, 0, r.stderr);
-      assert.match(r.stdout, /^PEOPLE SIGNED \(required\): 2 step\(s\) by people, each signed by a key trusted for them\.$/m);
+      assert.match(r.stdout, /^PEOPLE SIGNED \(required\): 2 step\(s\) by people, each signed by a key trusted for them over the event and the case state\.$/m);
 
       r = run(half, "--people", V.testKey.peopleLine);
       assert.equal(r.status, 0);

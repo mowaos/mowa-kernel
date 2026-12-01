@@ -95,12 +95,15 @@ function anchorCoverage(report: VerifyReport): "all" | "some" | "none" {
 /** The person-signature lines (docs/person-signatures.md), when people acted or keys were given. */
 function formatPeople(report: VerifyReport, stdout: string[], stderr: string[]): void {
   const p = report.people;
-  if (!p || (p.steps.length === 0 && p.verdict === "NOT_CHECKED")) return;
+  if (!p || (p.steps.length === 0 && p.decisions.length === 0 && p.verdict === "NOT_CHECKED")) return;
   const required = p.required ? " (required)" : "";
   const where = (r: (typeof p.steps)[number]) => `${r.sessionId} step ${r.version ?? "?"} by ${r.actorId}`;
   switch (p.verdict) {
     case "SIGNED":
-      stdout.push(`PEOPLE SIGNED${required}: ${p.steps.length} step(s) by people, each signed by a key trusted for them.`);
+      stdout.push(
+        `PEOPLE SIGNED${required}: ${p.steps.length} step(s) by people, each signed by a key trusted for them over the event and the case state` +
+          (p.decisions.length ? `; ${p.decisions.length} confirm/reject decision(s), each signed.` : ".")
+      );
       return;
     case "NOT_CHECKED":
       (p.required ? stderr : stdout).push(`PEOPLE NOT CHECKED${required}: ${p.reason ?? ""}`);
@@ -109,6 +112,7 @@ function formatPeople(report: VerifyReport, stdout: string[], stderr: string[]):
       const out = p.verdict === "SIGNATURE_FAIL" ? stderr : stdout;
       out.push(`${p.verdict === "SIGNATURE_FAIL" ? "PEOPLE FAIL" : "PEOPLE UNSIGNED"}${required}: ${p.reason ?? ""}`);
       for (const r of p.steps) if (r.result !== "OK") out.push(`  - ${where(r)}: ${r.result}`);
+      for (const d of p.decisions) if (d.result !== "OK") out.push(`  - ${d.sessionId} ${d.decision} of effect ${d.effectId} by ${d.actorId ?? "?"}: ${d.result}`);
     }
   }
 }

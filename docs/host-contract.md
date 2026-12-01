@@ -272,12 +272,15 @@ the database, the facts file and the people's commands, so an agent that has a s
 runs as the same OS user can reach all three. Run the server as an OS user the agent is
 not, and give the agent only the stdio pipe. Since 0.10.0, `mowa-mcp` also:
 
-- warns, on every `serve`, when its own OS user can change the database or the facts
-  file;
+- since 0.11.0, refuses to `serve` when its own OS user can change the database, the
+  facts file or the people file, unless given `--allow-same-user` (`serve --example`, on
+  synthetic data, only warns); people's commands use the people file `serve` recorded,
+  never one they are given;
 - runs the commands that record a person's decision (`act` as a person, `confirm`,
   `reject`) only in an interactive terminal, after the person types the case id back
   (`MOWA_MCP_UNATTENDED=1` opts out, for scripts where no agent has a shell). This raises
-  the bar; it does not prove a person;
+  the bar; it does not prove a person (a pseudo-terminal passes it). What proves a person
+  is their signature, checked by a verifier holding their key (person-signatures.md);
 - records in each decision the SHA-256 of the facts file it read
   (`contextRefs.factsFile`), so an edited facts file shows in the record;
 - reduces a client's self-declared name to `A-Z a-z 0-9 . _ -` before it becomes part of

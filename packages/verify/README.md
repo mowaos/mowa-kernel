@@ -22,7 +22,7 @@ A PASS proves that every recorded decision follows from its recorded inputs, and
 An anchor proves that an issuer was shown a session's history up to one step, no later than a given time ([docs/anchoring.md](https://github.com/mowaos/mowa-kernel/blob/main/docs/anchoring.md)). A bundle that was cut short below an anchor, or rebuilt, fails it. Anchoring is reported **separately** from integrity:
 
 ```
-PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.10.1).
+PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.11.0).
   Steps not covered by a trusted anchor show internal consistency only.
   - case-alpha: 7 steps (v6, resultHash …)
 ANCHORED
