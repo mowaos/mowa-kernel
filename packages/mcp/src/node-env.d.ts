@@ -23,7 +23,9 @@ declare const process: {
   exit(code?: number): never;
   exitCode: number | undefined;
   emitWarning: (warning: string | Error, ...rest: unknown[]) => void;
+  ppid: number;
   getuid?: () => number;
+  umask?: (mask: number) => number;
 };
 
 interface NodeBytes extends Uint8Array {
@@ -56,11 +58,16 @@ declare module "node:fs" {
   export function readFileSync(path: string, encoding: "utf8"): string;
   export function readFileSync(path: string): NodeBytes;
   export function accessSync(path: string, mode?: number): void;
-  export function statSync(path: string): { uid: number };
+  export function chmodSync(path: string, mode: number): void;
+  export function statSync(path: string): { uid: number; mode: number };
   export const constants: { W_OK: number };
   export function writeFileSync(path: string, data: string, options?: { mode?: number; flag?: string }): void;
-  export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  export function mkdirSync(path: string, options?: { recursive?: boolean; mode?: number }): void;
   export function mkdtempSync(prefix: string): string;
+}
+
+declare module "node:child_process" {
+  export function execFileSync(file: string, args: string[], options: { encoding: "utf8"; stdio?: unknown }): string;
 }
 
 declare module "node:path" {

@@ -517,8 +517,10 @@ export class AgentHost implements McpHost {
   async exportBundle(caseIds: string[]): Promise<VerificationBundle> {
     const bundle = await this.host.exportVerificationBundle(caseIds);
     const decisions: NonNullable<VerificationBundle["effectDecisions"]> = [];
+    const byId = new Map<string, OutboxRecord>();
     for (const caseId of caseIds) {
       for (const record of this.storage.outboxForSession(caseId)) {
+        byId.set(`${caseId}\n${record.outboxId}`, record);
         for (const d of this.storage.effectSignatures(record.outboxId)) {
           decisions.push({
             sessionId: caseId,
@@ -532,7 +534,18 @@ export class AgentHost implements McpHost {
         }
       }
     }
-    return decisions.length ? { ...bundle, effectDecisions: decisions } : bundle;
+    // Every effect kind without a custom handler waits for a person on this host, even if
+    // its stored record was altered before export.
+    const effectStatuses = bundle.effectStatuses?.map((s) => {
+      const record = byId.get(`${s.sessionId}\n${s.effectId}`);
+      const waitsOnHost = record ? !this.options.effects?.[record.effect.kind] : false;
+      return waitsOnHost && !s.awaitedConfirmation ? { ...s, awaitedConfirmation: true } : s;
+    });
+    return {
+      ...bundle,
+      ...(effectStatuses ? { effectStatuses } : {}),
+      ...(decisions.length ? { effectDecisions: decisions } : {}),
+    };
   }
 
   /** Stores issued anchors, so exported bundles carry them. For people, never for agents. */

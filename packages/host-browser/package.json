@@ -1,6 +1,6 @@
 {
   "name": "@mowaos/host-browser",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
   "description": "MO·WA OS Browser Extension Host Adapter (WASM + IndexedDB + Web Locks)",
   "author": "Bruce Gardiner (ScrAtcH)",

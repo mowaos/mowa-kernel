@@ -53,10 +53,13 @@ To put your own agent on the same flow, add this to your MCP client:
    }
    ```
 
-   Since 0.11.0, `serve` refuses to run when its own OS user can change the database, the
-   facts file or the people file: an agent with a shell running as that user could
-   change them. Where the agent has no shell (no command-running tool), you can run it as
-   yourself with `--allow-same-user`. `serve --example` only warns.
+   Since 0.12.0, `serve` refuses to run when started by the same OS user it runs as, or
+   when its database, facts file or people file (or their folders) can be changed by the
+   launching user, group or others: an agent with a shell running as the launching user
+   could otherwise change them. Running as `mowa` above, owning `/srv/mowa` (`0700` or
+   `0755`) and its files (`0600`), starts without `--allow-same-user`. Where the agent has
+   no shell (no command-running tool), you can run `serve` as yourself with
+   `--allow-same-user`. `serve --example` only warns.
 
 4. **Review and act as a person** in a terminal, on the same cases:
 
@@ -82,8 +85,9 @@ the agent cannot write.** A coding agent can edit files in its working folder. I
 could edit its own facts, the checks that depend on them would mean nothing. An agent
 with a shell that runs as your OS user can also reach files outside that folder, so the
 safest setup runs `mowa-mcp serve` as an OS user the agent is not, and gives the agent
-only the stdio pipe. `serve` refuses (since 0.11.0) when its own user can change the
-database, the facts file or the people file, unless you pass `--allow-same-user`, and
+only the stdio pipe. `serve` refuses (since 0.12.0) when started by the same OS user, or
+when the launching user, group or others can change the database, facts file or people
+file, unless you pass `--allow-same-user`, and
 each decision records the facts file's SHA-256
 (`contextRefs.factsFile`), so an edited facts file shows in the record.
 
@@ -133,8 +137,9 @@ npx @mowaos/mcp verify bundle.json --people people.keys --require-person-signatu
   when it can. Verifiers use their own copy of the keys, so a host's list is not what
   they rely on.
 - The signature is in the step's `contextRefs`, inside the hash chain. Every confirm and
-  reject is kept, signed or not, and exported in the bundle's `effectDecisions`, so a
-  verifier with `--require-person-signatures` checks those decisions too.
+  reject is kept, signed or not, and exported in the bundle's `effectDecisions` alongside
+  each effect's status (`effectStatuses`, since 0.12.0), so a verifier with
+  `--require-person-signatures` checks those decisions and catches an omitted decision.
 - For scripts where no agent has a shell, `MOWA_MCP_UNATTENDED=1` reads the passphrase
   from `MOWA_PERSON_KEY_PASSPHRASE`.
 

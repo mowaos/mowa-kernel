@@ -4,6 +4,46 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.12.0
+
+Omitted decisions on effects are caught from the bundle, and the local MCP server's
+OS-user isolation check allows the separated-user setup cleanly. Decisions are unchanged:
+every `flowHash`, `decisionHash`, `factsHash`, identifier and outbox entry in the spec
+vector is the same as in 0.11.0. As on every release, `kernelVersion` in audit records
+changes (to `0.12.0`), and with it each `resultHash`. Bundles recorded with 0.11.0 verify
+with `npx @mowaos/verify@0.11.0`.
+
+This is a contract change to verification bundles and person-signature verification (a
+minor version before 1.0):
+
+- **Effect statuses travel in the bundle, and omitted decisions are caught.** When any
+  step produced outbox effects, `exportVerificationBundle` in `@mowaos/host-browser`
+  includes `effectStatuses` (`BundleEffectStatus`: `sessionId`, `effectId`,
+  `transitionId`, `status`, and `awaitedConfirmation: true` once an effect has entered
+  `AWAIT_CONFIRMATION`). Storage implementations (`MemoryStorage`, `IndexedDbStorage`,
+  `SqliteStorage`) retain `awaitedConfirmation` on `OutboxRecord` across later status
+  updates, with conformance test 20 covering all adapters.
+- **`@mowaos/verify`:**
+  - Checks `effectStatuses` against the effects each step produced (`NOT_IN_RECORD`,
+    `DUPLICATE`) and against `effectDecisions` (contradictory statuses fail as
+    `MALFORMED`).
+  - An effect that waited for a person and is `DISPATCHED` or `REJECTED` with no entry in
+    `effectDecisions` is reported as `UNDECIDED` (unsigned, and a failure under
+    `--require-person-signatures`). Under `--require-person-signatures`, omitting an
+    effect from `effectStatuses` when it has no decision is also `UNDECIDED`, so a host
+    cannot hide an omitted decision by staying silent.
+  - Effects still waiting or pending without a person decision are summarised on
+    `PersonReport.hostEffects` and printed as host-asserted in `formatReport`.
+- **`@mowaos/mcp`:**
+  - `mowa-mcp serve` checks the OS user that launched it (`SUDO_UID` or parent process
+    UID) rather than refusing whenever the serving user owns its own SQLite database: a
+    dedicated OS user (such as `sudo -u mowa …` or a `systemd` unit) owning private files
+    (`0600` in a `0700`/`0755` folder) starts without `--allow-same-user`, while same-user
+    launches and files/folders writable by the launching user, group or others are refused
+    before touching the database unless `--allow-same-user` is given (`--example` warns).
+  - `AgentHost.exportBundle` marks effects without a custom host handler as
+    `awaitedConfirmation: true` in `effectStatuses`.
+
 ## 0.11.0 (2026-12-01)
 
 People's signatures bind the case state, and people's decisions on effects can be checked

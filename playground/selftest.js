@@ -261,6 +261,11 @@ async function indexedDbDecisions() {
   check(won === 1, `exactly one decision applies (${won})`);
   const final = (await storage.getOutbox(effectId)).status;
   check(final === (results[0].status === "fulfilled" ? "DISPATCHED" : "REJECTED"), `the stored status is the winner's (${final})`);
+  const exported = await h.exportVerificationBundle(["S_CAS"]);
+  check(
+    exported.effectStatuses?.length === 1 && exported.effectStatuses[0].status === final && exported.effectStatuses[0].awaitedConfirmation === true,
+    `effectStatuses did not record awaitedConfirmation (${JSON.stringify(exported.effectStatuses)})`
+  );
 
   const swapped = { ...flow, startActors: ["SYSTEM", "AI"] };
   await storage.saveFlow(flowHash, swapped);

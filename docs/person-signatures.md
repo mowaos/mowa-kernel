@@ -4,7 +4,9 @@ Since 0.10.1. A person signs the steps they take with their own Ed25519 key, and
 verifier checks those signatures against keys it trusts for that person. Since 0.11.0 a
 step's signature also binds the case state it was given in (section 2), and people's
 confirm and reject decisions travel in the bundle, signed, so verifiers check them too
-(section 4).
+(section 4). Since 0.12.0 the bundle also carries each produced effect's host-asserted
+status (`effectStatuses`), so a confirmed or rejected effect whose decision was left out
+of `effectDecisions` is caught.
 
 The kernel records who acted as the host reports it (`event.actor`). Without signatures,
 anyone who can write the host's store, or run the host's commands as its OS user, can
@@ -82,9 +84,9 @@ The verdict, reported apart from integrity and anchoring:
 | Verdict | When | Exit code |
 | --- | --- | --- |
 | `PEOPLE SIGNED` | Every person's step, and every decision in the bundle, is `OK` | 0 |
-| `PEOPLE UNSIGNED` | Some are `MISSING`, `UNTRUSTED` or `EVENT_ONLY`, none failed | 0, or 1 with `--require-person-signatures` |
+| `PEOPLE UNSIGNED` | Some are `MISSING`, `UNDECIDED`, `UNTRUSTED` or `EVENT_ONLY`, none failed | 0, or 1 with `--require-person-signatures` |
 | `PEOPLE NOT CHECKED` | No `--people` keys were given | 0 (and `--require-person-signatures` without `--people` is a usage error, exit 2) |
-| `PEOPLE FAIL` | A step or decision is `MALFORMED` or `SIGNATURE_INVALID`, a decision is `NOT_IN_RECORD` or `DUPLICATE`, or a requirement is not met | 1 |
+| `PEOPLE FAIL` | A step or decision is `MALFORMED` or `SIGNATURE_INVALID`, a decision or effect status is `NOT_IN_RECORD` or `DUPLICATE`, an effect status contradicts its decision, or a requirement is not met | 1 |
 
 `UNTRUSTED` is not a failure on its own, as for anchors: a signature by a key you do not
 know is simply not evidence. Require signatures when you rely on them.
@@ -118,12 +120,24 @@ the bundle's optional `effectDecisions`:
 A verifier checks each decision as it checks a step (`OK`, `MISSING`, `UNTRUSTED`,
 `MALFORMED`, `SIGNATURE_INVALID`), and also that the effect came from that step in the
 record (otherwise `NOT_IN_RECORD`) and has one decision only (otherwise `DUPLICATE`).
-`--require-person-signatures` requires every listed decision to be `OK`.
 
-What this does not show: the effect's outcome is the host's (the bundle carries no outbox
-status), and a host can leave a decision out. A verifier then sees an effect with no
-decision, not a forged one; a host that keeps every decision, as `@mowaos/mcp` does,
-lists them all.
+**Effect statuses in the bundle** (since 0.12.0). When any step produced outbox effects,
+the host also exports `effectStatuses`:
+
+| Field | Value |
+| --- | --- |
+| `sessionId`, `effectId`, `transitionId` | The effect, and the step that produced it |
+| `status` | Host-asserted outbox status (`PENDING`, `AWAIT_CONFIRMATION`, `DISPATCHED`, `FAILED_DLQ`, `REJECTED`) |
+| `awaitedConfirmation` | `true` when the effect waited for a person to confirm or reject it |
+
+With `effectStatuses`, an effect that waited for a person and is `DISPATCHED` or
+`REJECTED` with no entry in `effectDecisions` is reported as `UNDECIDED` (counted as
+unsigned, and a failure under `--require-person-signatures`). Under
+`--require-person-signatures`, omitting an effect from `effectStatuses` when it has no
+decision is also `UNDECIDED`: a host cannot hide an omitted decision by staying silent; it
+would have to state a false status in the bundle, and pending/waiting statuses are printed
+as host-asserted in the verifier's report. A status that contradicts its decision (for
+example `CONFIRM` with `AWAIT_CONFIRMATION` or `REJECTED`) fails as `MALFORMED`.
 
 ## 5. What a signature proves, and what it does not
 
@@ -148,14 +162,17 @@ lists them all.
   `~/.mowa/people.keys` if present) records it with the host's records, and people's
   commands use that file. They refuse `--people`: whoever runs them, an agent with a shell
   included, could otherwise name a file holding a key of its own.
-- `serve` refuses to run when its own OS user can change the database, the facts file or
-  the people file (since 0.11.0), unless given `--allow-same-user`; `serve --example`
-  (synthetic data) only warns. An agent with a shell running as that user could otherwise
-  approve, set facts or add its own key. The terminal check on people's commands raises
+- `serve` refuses to run when started by the same OS user it runs as, or when its
+  database, facts file or people file (or their folders) can be changed by the launching
+  user, group or others (since 0.12.0), unless given `--allow-same-user`; `serve
+  --example` (synthetic data) only warns. Running `serve` as a dedicated OS user (for
+  example `sudo -u mowa …`) owning private files (`0600` in a `0700`/`0755` folder) starts
+  without `--allow-same-user`. The terminal check on people's commands raises
   the bar; it is not a boundary (a pseudo-terminal passes it). The boundaries are a
   separate OS user for `serve`, and a verifier's own list of keys, with
   `--require-person-signatures`, which is what makes the check independent of the host.
-- Every confirm and reject is kept, signed or not, and exported in `effectDecisions`.
+- Every confirm and reject is kept, signed or not, and exported in `effectDecisions`,
+  alongside `effectStatuses`.
 
 ## 7. Test vectors
 

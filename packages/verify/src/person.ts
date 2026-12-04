@@ -111,14 +111,37 @@ export interface BundleEffectDecision {
   personSig?: string;
 }
 
-/** A decision's check: as for steps, plus NOT_IN_RECORD (no such effect from that step) and DUPLICATE (two decisions for one effect). */
+/** Host-asserted status of one outbox effect, as a bundle carries it (since 0.12.0). */
+export interface BundleEffectStatus {
+  sessionId: string;
+  effectId: string;
+  /** The step that produced the effect. */
+  transitionId: string;
+  status: "PENDING" | "AWAIT_CONFIRMATION" | "DISPATCHED" | "FAILED_DLQ" | "REJECTED";
+  /** True when the effect waited for a person to confirm or reject it. */
+  awaitedConfirmation?: boolean;
+}
+
+/**
+ * A decision's check: as for steps, plus UNDECIDED (confirmed/rejected with no decision in
+ * the bundle, or no status reported when signatures are required), NOT_IN_RECORD (no such
+ * effect from that step) and DUPLICATE (two entries for one effect).
+ */
 export interface PersonDecisionResult {
   sessionId: string;
   effectId: string;
   decision: string;
   actorId: string | null;
-  result: "OK" | "MISSING" | "UNTRUSTED" | "MALFORMED" | "SIGNATURE_INVALID" | "NOT_IN_RECORD" | "DUPLICATE";
+  result: "OK" | "MISSING" | "UNDECIDED" | "UNTRUSTED" | "MALFORMED" | "SIGNATURE_INVALID" | "NOT_IN_RECORD" | "DUPLICATE";
   keyId?: string;
+}
+
+/** Host-asserted statuses of produced effects that have no confirm/reject decision. */
+export interface HostEffectSummary {
+  awaitingConfirmation: number;
+  pending: number;
+  autoDispatched: number;
+  failed: number;
 }
 
 export interface PersonStepResult {
@@ -151,11 +174,14 @@ export interface PersonReport {
   ok: boolean;
   /** Steps taken by a person (actor id `person:…`), and steps carrying a signature. */
   steps: PersonStepResult[];
-  /** The confirm and reject decisions the bundle carries (since 0.11.0). */
+  /** The confirm and reject decisions the bundle carries (since 0.11.0), plus any missing decisions caught from effectStatuses (since 0.12.0). */
   decisions: PersonDecisionResult[];
+  /** Host-asserted statuses of produced effects without a person decision (since 0.12.0). */
+  hostEffects?: HostEffectSummary;
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const VALID_STATUSES = new Set(["PENDING", "AWAIT_CONFIRMATION", "DISPATCHED", "FAILED_DLQ", "REJECTED"]);
 
 /** The person-signature verdict of a bundle, kept apart from integrity and anchoring. */
 export async function evaluatePeople(bundle: Record<string, unknown>, options: PersonOptions = {}): Promise<PersonReport> {
@@ -164,6 +190,7 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
   const steps: PersonStepResult[] = [];
   /** sessionId → transitionId → the effect ids that step produced. */
   const produced = new Map<string, Map<string, Set<string>>>();
+  const producedEffects: { sessionId: string; transitionId: string; effectId: string }[] = [];
 
   /** Checks one signature: the key must be trusted for this actor; then `messages` in order (the first that verifies wins). */
   const check = async (actorId: string, keyId: unknown, sig: unknown, messages: Uint8Array[]): Promise<{ result: "OK" | "EVENT_ONLY" | "UNTRUSTED" | "MALFORMED" | "SIGNATURE_INVALID"; keyId?: string }> => {
@@ -185,7 +212,15 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
       if (!isObject(step) || !isObject(step.event)) continue;
       const audit = isObject(step.commit) && isObject(step.commit.audit) ? step.commit.audit : {};
       const outbox = isObject(step.commit) && Array.isArray(step.commit.outbox) ? step.commit.outbox : [];
-      if (typeof audit.transitionId === "string") effects.set(audit.transitionId, new Set(outbox.filter(isObject).map((e) => String(e.id))));
+      if (typeof audit.transitionId === "string") {
+        const ids = new Set<string>();
+        for (const e of outbox) {
+          if (!isObject(e) || typeof e.id !== "string" || !e.id) continue;
+          ids.add(e.id);
+          producedEffects.push({ sessionId: s.sessionId, transitionId: audit.transitionId, effectId: e.id });
+        }
+        effects.set(audit.transitionId, ids);
+      }
       const event = step.event;
       const actor = isObject(event.actor) ? event.actor : {};
       const actorId = typeof actor.id === "string" ? actor.id : "";
@@ -237,9 +272,82 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
     decisions.push(result);
   }
 
+  const seenStatuses = new Map<string, { status: string; awaitedConfirmation: boolean }>();
+  if (bundle.effectStatuses !== undefined) {
+    if (!Array.isArray(bundle.effectStatuses)) {
+      decisions.push({ sessionId: "", effectId: "", decision: "STATUS", actorId: null, result: "MALFORMED" });
+    } else {
+      for (const raw of bundle.effectStatuses) {
+        if (!isObject(raw)) {
+          decisions.push({ sessionId: "", effectId: "", decision: "STATUS", actorId: null, result: "MALFORMED" });
+          continue;
+        }
+        const sessionId = typeof raw.sessionId === "string" ? raw.sessionId : "";
+        const effectId = typeof raw.effectId === "string" ? raw.effectId : "";
+        const transitionId = typeof raw.transitionId === "string" ? raw.transitionId : "";
+        const status = typeof raw.status === "string" ? raw.status : "";
+        if (
+          !sessionId ||
+          !effectId ||
+          !transitionId ||
+          !VALID_STATUSES.has(status) ||
+          (raw.awaitedConfirmation !== undefined && typeof raw.awaitedConfirmation !== "boolean")
+        ) {
+          decisions.push({ sessionId, effectId, decision: "STATUS", actorId: null, result: "MALFORMED" });
+          continue;
+        }
+        if (!produced.get(sessionId)?.get(transitionId)?.has(effectId)) {
+          decisions.push({ sessionId, effectId, decision: "STATUS", actorId: null, result: "NOT_IN_RECORD" });
+          continue;
+        }
+        const key = `${sessionId}\n${effectId}`;
+        if (seenStatuses.has(key)) {
+          decisions.push({ sessionId, effectId, decision: "STATUS", actorId: null, result: "DUPLICATE" });
+          continue;
+        }
+        const awaitedConfirmation = Boolean(raw.awaitedConfirmation || status === "AWAIT_CONFIRMATION" || status === "REJECTED");
+        seenStatuses.set(key, { status, awaitedConfirmation });
+        const dec = seen.get(key);
+        if (dec && !["MALFORMED", "NOT_IN_RECORD", "DUPLICATE"].includes(dec.result)) {
+          if ((dec.decision === "CONFIRM" && status !== "DISPATCHED") || (dec.decision === "REJECT" && status !== "REJECTED")) {
+            dec.result = "MALFORMED";
+          }
+        }
+      }
+    }
+  }
+
+  const counts: HostEffectSummary = { awaitingConfirmation: 0, pending: 0, autoDispatched: 0, failed: 0 };
+  let hasHostEffects = false;
+  for (const { sessionId, effectId } of producedEffects) {
+    const key = `${sessionId}\n${effectId}`;
+    if (seen.has(key)) continue;
+    const st = seenStatuses.get(key);
+    if (!st) {
+      if (required) decisions.push({ sessionId, effectId, decision: "UNDECIDED", actorId: null, result: "UNDECIDED" });
+      continue;
+    }
+    if (st.awaitedConfirmation && (st.status === "DISPATCHED" || st.status === "REJECTED")) {
+      decisions.push({
+        sessionId,
+        effectId,
+        decision: st.status === "REJECTED" ? "REJECT" : "CONFIRM",
+        actorId: null,
+        result: "UNDECIDED",
+      });
+      continue;
+    }
+    if (st.status === "AWAIT_CONFIRMATION") counts.awaitingConfirmation += 1;
+    else if (st.status === "PENDING") counts.pending += 1;
+    else if (st.status === "DISPATCHED") counts.autoDispatched += 1;
+    else if (st.status === "FAILED_DLQ") counts.failed += 1;
+    hasHostEffects = true;
+  }
+  const hostEffects = hasHostEffects ? counts : undefined;
+
   const all = [...steps, ...decisions];
   const bad = all.filter((r) => ["MALFORMED", "SIGNATURE_INVALID", "NOT_IN_RECORD", "DUPLICATE"].includes(r.result));
-  const unsigned = all.filter((r) => r.result === "MISSING" || r.result === "UNTRUSTED" || r.result === "EVENT_ONLY");
+  const unsigned = all.filter((r) => r.result === "MISSING" || r.result === "UNDECIDED" || r.result === "UNTRUSTED" || r.result === "EVENT_ONLY");
   /** "2 step(s)", "1 decision(s)", or both: what a list holds, in words. */
   const what = (rs: (PersonStepResult | PersonDecisionResult)[]) => {
     const d = rs.filter((r) => "effectId" in r).length;
@@ -247,19 +355,24 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
     return [st ? `${st} step(s)` : "", d ? `${d} confirm/reject decision(s)` : ""].filter(Boolean).join(" and ");
   };
   if (bad.length > 0) {
-    return { verdict: "SIGNATURE_FAIL", reason: `${what(bad)} by people: signature(s) that do not verify, or decisions on no effect in the record.`, required, ok: false, steps, decisions };
+    return { verdict: "SIGNATURE_FAIL", reason: `${what(bad)} by people: signature(s) that do not verify, contradictory effect statuses, or decisions on no effect in the record.`, required, ok: false, steps, decisions, ...(hostEffects ? { hostEffects } : {}) };
   }
   if (people.length === 0) {
     const reason = "no person keys given (--people), so who acted is as the host recorded it.";
-    return { verdict: "NOT_CHECKED", reason, required, ok: !required, steps, decisions };
+    return { verdict: "NOT_CHECKED", reason, required, ok: !required, steps, decisions, ...(hostEffects ? { hostEffects } : {}) };
   }
   if (unsigned.length > 0) {
     const old = unsigned.filter((r) => r.result === "EVENT_ONLY").length;
+    const undecided = unsigned.filter((r) => r.result === "UNDECIDED").length;
+    const notes = [
+      old ? `${old} signed in the 0.10.1 form, over the event alone, not the case state` : "",
+      undecided ? `${undecided} effect(s) without a recorded decision in the bundle` : "",
+    ].filter(Boolean);
     const reason =
       `${what(unsigned)} by people not signed by a key trusted for them` +
-      (old ? ` (${old} signed in the 0.10.1 form, over the event alone, not the case state)` : "") +
+      (notes.length ? ` (${notes.join("; ")})` : "") +
       ".";
-    return { verdict: required ? "SIGNATURE_FAIL" : "UNSIGNED", reason, required, ok: !required, steps, decisions };
+    return { verdict: required ? "SIGNATURE_FAIL" : "UNSIGNED", reason, required, ok: !required, steps, decisions, ...(hostEffects ? { hostEffects } : {}) };
   }
-  return { verdict: "SIGNED", required, ok: true, steps, decisions };
+  return { verdict: "SIGNED", required, ok: true, steps, decisions, ...(hostEffects ? { hostEffects } : {}) };
 }

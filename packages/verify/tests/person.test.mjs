@@ -199,7 +199,11 @@ describe("person signatures in a bundle", () => {
       sessionId: "S", effectId, transitionId, decision: "CONFIRM", by: "person:alice", at: 4,
       personKey: keyIdOf(signer), personSig: sig(signer, effectDecisionMessage(effectId, signedDecision, transitionId)), ...over,
     });
-    const check = async (decisions, required = false) => verifyBundle({ ...base, effectDecisions: decisions }, { people: await people(), requirePersonSignatures: required });
+    const check = async (decisions, required = false) => {
+      const status = decisions[0]?.decision === "REJECT" ? "REJECTED" : "DISPATCHED";
+      const effectStatuses = [{ sessionId: "S", effectId, transitionId, status, awaitedConfirmation: true }];
+      return verifyBundle({ ...base, effectStatuses, effectDecisions: decisions }, { people: await people(), requirePersonSignatures: required });
+    };
 
     let r = await check([decision()], true);
     assert.equal(r.ok, true, JSON.stringify(r.people));
@@ -216,6 +220,49 @@ describe("person signatures in a bundle", () => {
     r = await check([decision(), decision({ decision: "REJECT" }, ALICE, "REJECT")]);
     assert.deepEqual(r.people.decisions.map((d) => d.result), ["DUPLICATE", "DUPLICATE"], "one decision per effect");
     assert.equal(r.people.verdict, "SIGNATURE_FAIL");
+  });
+
+  it("catches a confirmed or rejected effect whose decision was omitted, and notes effects still waiting", async () => {
+    const base = await bundleOf([alice, alice]);
+    const last = base.sessions[0].steps.at(-1).commit;
+    const effectId = last.outbox[0].id;
+    const transitionId = last.audit.transitionId;
+
+    // 1. Waiting for a person: allowed under --require-person-signatures, and noted as host-asserted.
+    const waiting = { ...base, effectStatuses: [{ sessionId: "S", effectId, transitionId, status: "AWAIT_CONFIRMATION", awaitedConfirmation: true }] };
+    let r = await verifyBundle(waiting, { people: await people(), requirePersonSignatures: true });
+    assert.equal(r.ok, true);
+    assert.equal(r.people.verdict, "SIGNED");
+    assert.equal(r.people.hostEffects?.awaitingConfirmation, 1);
+
+    // 2. Confirmed after waiting, with its decision left out of effectDecisions: UNDECIDED, fails when required.
+    const omittedConfirm = { ...base, effectStatuses: [{ sessionId: "S", effectId, transitionId, status: "DISPATCHED", awaitedConfirmation: true }] };
+    r = await verifyBundle(omittedConfirm, { people: await people() });
+    assert.deepEqual([r.ok, r.people.verdict, r.people.decisions[0].result, r.people.decisions[0].decision], [true, "UNSIGNED", "UNDECIDED", "CONFIRM"]);
+    r = await verifyBundle(omittedConfirm, { people: await people(), requirePersonSignatures: true });
+    assert.deepEqual([r.ok, r.people.verdict, r.people.decisions[0].result], [false, "SIGNATURE_FAIL", "UNDECIDED"]);
+    assert.match(r.people.reason, /without a recorded decision in the bundle/);
+
+    // 3. Rejected with its decision left out: UNDECIDED, fails when required.
+    const omittedReject = { ...base, effectStatuses: [{ sessionId: "S", effectId, transitionId, status: "REJECTED" }] };
+    r = await verifyBundle(omittedReject, { people: await people(), requirePersonSignatures: true });
+    assert.deepEqual([r.ok, r.people.verdict, r.people.decisions[0].decision, r.people.decisions[0].result], [false, "SIGNATURE_FAIL", "REJECT", "UNDECIDED"]);
+
+    // 4. Host omits effectStatuses completely when an effect was produced: cannot stay silent when signatures are required.
+    const { effectStatuses: _es, ...silent } = base;
+    r = await verifyBundle(silent, { people: await people(), requirePersonSignatures: true });
+    assert.deepEqual([r.ok, r.people.verdict, r.people.decisions[0].result], [false, "SIGNATURE_FAIL", "UNDECIDED"]);
+
+    // 5. Contradictory status (CONFIRM decision, yet status claims AWAIT_CONFIRMATION) fails as MALFORMED.
+    const contradicted = {
+      ...waiting,
+      effectDecisions: [{
+        sessionId: "S", effectId, transitionId, decision: "CONFIRM", by: "person:alice", at: 4,
+        personKey: keyIdOf(ALICE), personSig: sig(ALICE, effectDecisionMessage(effectId, "CONFIRM", transitionId)),
+      }],
+    };
+    r = await verifyBundle(contradicted, { people: await people() });
+    assert.deepEqual([r.ok, r.people.verdict, r.people.decisions[0].result], [false, "SIGNATURE_FAIL", "MALFORMED"]);
   });
 
   it("evaluatePeople needs no kernel and ignores malformed shapes", async () => {

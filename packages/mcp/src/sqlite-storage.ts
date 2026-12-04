@@ -154,6 +154,7 @@ export class SqliteStorage implements MowaStorage {
       if (!record) return false;
       if (expectedStatus !== undefined && record.status !== expectedStatus) return false;
       record.status = status;
+      if (status === "AWAIT_CONFIRMATION") record.awaitedConfirmation = true;
       if (data) {
         if (data.attempts !== undefined) record.attempts = data.attempts;
         if (data.nextAttemptAt !== undefined) record.nextAttemptAt = data.nextAttemptAt;

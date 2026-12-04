@@ -1046,5 +1046,32 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
       await assert.rejects(fresh.startSession({ sessionId: "S_SWAP", event, flowHash, ctx: { asOf: 1, contextRefs: {} } }), (err) => err instanceof FlowHashMismatchError);
       assert.equal(await storage.getSession("S_SWAP"), null, "nothing was started");
     });
+
+    it("20. exported bundles carry effectStatuses, and record when an effect waited for a person", async () => {
+      const storage = await makeStorage();
+      const outbox = new OutboxDispatcher(storage);
+      const { host, effectId } = await awaitingEffect(storage, outbox, "S_EFF_STATUS");
+
+      let bundle = await host.exportVerificationBundle(["S_EFF_STATUS"]);
+      assert.equal(bundle.effectStatuses?.length, 2, "one auto-dispatched start effect, one review effect");
+      assert.deepEqual(
+        bundle.effectStatuses.map((e) => [e.effectId === effectId ? "review" : "intake", e.status, Boolean(e.awaitedConfirmation)]),
+        [
+          ["intake", "DISPATCHED", false],
+          ["review", "AWAIT_CONFIRMATION", true],
+        ]
+      );
+
+      await host.confirmEffect(effectId);
+      bundle = await host.exportVerificationBundle(["S_EFF_STATUS"]);
+      const confirmed = bundle.effectStatuses.find((e) => e.effectId === effectId);
+      assert.deepEqual([confirmed?.status, confirmed?.awaitedConfirmation], ["DISPATCHED", true], "awaitedConfirmation stays set after confirm");
+
+      const r2 = await awaitingEffect(storage, outbox, "S_EFF_REJECT");
+      await r2.host.rejectEffect(r2.effectId, "declined");
+      const rejectedBundle = await r2.host.exportVerificationBundle(["S_EFF_REJECT"]);
+      const rejected = rejectedBundle.effectStatuses.find((e) => e.effectId === r2.effectId);
+      assert.deepEqual([rejected?.status, rejected?.awaitedConfirmation], ["REJECTED", true]);
+    });
   });
 }

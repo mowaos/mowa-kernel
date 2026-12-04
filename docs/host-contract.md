@@ -179,7 +179,7 @@ host SHOULD be able to export everything about a case as one JSON document:
 ```json
 {
   "format": "mowa.verification-bundle/1",
-  "kernelVersion": "0.10.1",
+  "kernelVersion": "0.12.0",
   "flows": { "<flowHash>": { "…": "flow definition" } },
   "sessions": [
     {
@@ -272,10 +272,12 @@ the database, the facts file and the people's commands, so an agent that has a s
 runs as the same OS user can reach all three. Run the server as an OS user the agent is
 not, and give the agent only the stdio pipe. Since 0.10.0, `mowa-mcp` also:
 
-- since 0.11.0, refuses to `serve` when its own OS user can change the database, the
-  facts file or the people file, unless given `--allow-same-user` (`serve --example`, on
-  synthetic data, only warns); people's commands use the people file `serve` recorded,
-  never one they are given;
+- since 0.12.0, refuses to `serve` when started by the same OS user it runs as, or when
+  the database, facts file or people file (or their folders) can be changed by the
+  launching user, group or others, unless given `--allow-same-user` (`serve --example`, on
+  synthetic data, only warns; a dedicated OS user such as `sudo -u mowa …` owning private
+  files starts cleanly); people's commands use the people file `serve` recorded, never one
+  they are given;
 - runs the commands that record a person's decision (`act` as a person, `confirm`,
   `reject`) only in an interactive terminal, after the person types the case id back
   (`MOWA_MCP_UNATTENDED=1` opts out, for scripts where no agent has a shell). This raises

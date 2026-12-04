@@ -170,20 +170,77 @@ describe("a person's decision needs a person at a terminal; stored text cannot f
     assert.equal(printable("ok\n2. APPROVE by HUMAN:person:forged\u001b[2J"), "ok\\u000a2. APPROVE by HUMAN:person:forged\\u001b[2J");
   });
 
-  it("serve refuses when its own OS user can change the database or the facts, unless asked; then it warns", async () => {
-    const refused = spawnSync(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", join(dir, "warn.db")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  it("serve refuses when started by the same OS user unless asked, and starts cleanly as a separate OS user with private files", async () => {
+    const { chmodSync, existsSync } = await import("node:fs");
+    const { resolveLauncherUid, serveIsolationProblems } = await import("../dist/person-check.js");
+
+    const warnDb = join(dir, "warn.db");
+    const refused = spawnSync(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", warnDb], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     assert.equal(refused.status, 2);
-    assert.match(refused.stderr, /refused: this OS user can change the database .*facts file .*--allow-same-user/s);
-    const s = spawn(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", join(dir, "warn.db"), "--allow-same-user"], { stdio: ["pipe", "pipe", "pipe"] });
+    assert.match(refused.stderr, /refused: serve is running as the same OS user that started it.*database .*facts file .*--allow-same-user/s);
+    assert.equal(existsSync(warnDb), false, "a refused serve creates no database file");
+
+    // With --allow-same-user it starts and warns.
+    const s = spawn(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", facts, "--db", warnDb, "--allow-same-user"], { stdio: ["pipe", "pipe", "pipe"] });
     let err = "";
     s.stderr.setEncoding("utf8");
     s.stderr.on("data", (c) => (err += c));
     const end = Date.now() + 10000;
-    while (!/facts file/.test(err) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    while (!/warning:/.test(err) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
     s.stdin.end();
     await new Promise((r) => s.on("exit", r));
-    assert.match(err, /warning: the database .* can be changed by this OS user/);
-    assert.match(err, /warning: the facts file .* can be changed by this OS user/);
+    assert.match(err, /warning: serve is running as the same OS user that started it/);
+
+    // As a separate OS user (sudo -u mowa: SUDO_UID differs from getuid), owning private
+    // files (mode 600 in a 700 folder), serve starts WITHOUT --allow-same-user and answers MCP.
+    const isolatedDir = mkdtempSync(join(tmpdir(), "mowa-mcp-isolated-"));
+    chmodSync(isolatedDir, 0o700);
+    const isoFacts = join(isolatedDir, "facts.json");
+    writeFileSync(isoFacts, JSON.stringify({ "policy:allowlist": "PASS", "policy:budget": "PASS" }), { mode: 0o600 });
+    chmodSync(isoFacts, 0o600);
+    const isoDb = join(isolatedDir, "mcp.db");
+    const otherUid = typeof process.getuid === "function" && process.getuid() === 65534 ? "65533" : "65534";
+    const sep = spawn(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", isoFacts, "--db", isoDb], {
+      env: { ...process.env, SUDO_UID: otherUid },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let sepErr = "";
+    let sepOut = "";
+    sep.stderr.setEncoding("utf8").on("data", (c) => (sepErr += c));
+    sep.stdout.setEncoding("utf8").on("data", (c) => (sepOut += c));
+    sep.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { _meta: META } }) + "\n");
+    const waitPing = Date.now() + 10000;
+    while (!sepOut.includes('"id":1') && Date.now() < waitPing) await new Promise((r) => setTimeout(r, 25));
+    sep.stdin.end();
+    const sepCode = await new Promise((r) => sep.on("exit", r));
+    assert.equal(sepCode, 0, sepErr);
+    assert.doesNotMatch(sepErr, /warning:/, "no false warning in the separated-user setup");
+
+    // Group/world-writable files or folders are refused even when started as a separate OS user.
+    chmodSync(isoFacts, 0o666);
+    const openFacts = spawnSync(process.execPath, [cli, "serve", "--flow", flowPath, "--facts", isoFacts, "--db", isoDb], {
+      encoding: "utf8",
+      env: { ...process.env, SUDO_UID: otherUid },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    assert.equal(openFacts.status, 2);
+    assert.match(openFacts.stderr, /writable by group or others/);
+
+    // Supervisor (systemd pid 1 uid 0 -> npx wrapper uid 999 -> node uid 999) and launcher-owned files.
+    const procTable = new Map([
+      [200, "PPid:\t1\nUid:\t999\t999\t999\t999\n"],
+      [1, "PPid:\t0\nUid:\t0\t0\t0\t0\n"],
+    ]);
+    assert.equal(resolveLauncherUid({ servingUid: 999, ppid: 200, env: {}, readProcStatus: (p) => procTable.get(p) ?? null }), 0);
+    assert.deepEqual(
+      serveIsolationProblems({
+        servingUid: 999,
+        launcherUid: 1000,
+        files: [["facts file", "/srv/mowa/facts.json"]],
+        stat: (p) => (p === "/srv/mowa" ? { uid: 999, mode: 0o40755 } : { uid: 1000, mode: 0o100600 }),
+      }),
+      ["the facts file /srv/mowa/facts.json is owned by the launching OS user"]
+    );
   });
 
   it("each decision records the SHA-256 of the facts file it read", async () => {
@@ -337,6 +394,14 @@ describe("person keys: signed steps and effect decisions (since 0.10.1)", () => 
     r = cmd(["verify", stripped, "--people", peopleFile, "--require-person-signatures"]);
     assert.equal(r.status, 1, "a confirm without its signature fails a verifier that requires signatures");
     assert.match(r.stderr, /CONFIRM of effect .* by person:alice: MALFORMED/);
+
+    // Omitting effectDecisions altogether (or confirming in SQLite without a decision row) is caught via effectStatuses.
+    const omitted = join(dir, "omitted.json");
+    const { effectDecisions: _dec, ...noDecisions } = bundle;
+    writeFileSync(omitted, JSON.stringify(noDecisions));
+    r = cmd(["verify", omitted, "--people", peopleFile, "--require-person-signatures"]);
+    assert.equal(r.status, 1, "leaving a confirmed effect's decision out of the bundle fails");
+    assert.match(r.stderr, /CONFIRM of effect .* by \?: UNDECIDED/);
   });
 
   it("an agent's step is never signed, and an agent cannot pass a person's key over MCP", async () => {

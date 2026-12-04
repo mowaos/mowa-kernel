@@ -155,6 +155,8 @@ export interface OutboxRecord {
   transitionId: string;
   effect: SideEffect;
   status: OutboxStatus;
+  /** Set once the effect has entered `AWAIT_CONFIRMATION`, so exports know it waited for a person. */
+  awaitedConfirmation?: boolean;
   attempts: number;
   createdAt: number;
   nextAttemptAt: number;
@@ -222,6 +224,24 @@ export interface VerificationBundle {
    * keeps them; present only when there are any.
    */
   effectDecisions?: BundleEffectDecision[];
+  /**
+   * Host-asserted status of every outbox effect produced by the exported sessions
+   * (docs/person-signatures.md, section 4; since 0.12.0). Present when any step
+   * produced an effect, so a verifier can tell an effect still waiting from a
+   * confirmed or rejected effect whose decision was left out of `effectDecisions`.
+   */
+  effectStatuses?: BundleEffectStatus[];
+}
+
+/** Host-asserted status of one outbox effect, as a bundle carries it (since 0.12.0). */
+export interface BundleEffectStatus {
+  sessionId: string;
+  effectId: string;
+  /** The step that produced the effect. */
+  transitionId: string;
+  status: OutboxStatus;
+  /** True when the effect waited for a person to confirm or reject it. */
+  awaitedConfirmation?: boolean;
 }
 
 /** One person's confirm or reject of an effect, as a bundle carries it. */

@@ -98,13 +98,27 @@ function formatPeople(report: VerifyReport, stdout: string[], stderr: string[]):
   if (!p || (p.steps.length === 0 && p.decisions.length === 0 && p.verdict === "NOT_CHECKED")) return;
   const required = p.required ? " (required)" : "";
   const where = (r: (typeof p.steps)[number]) => `${r.sessionId} step ${r.version ?? "?"} by ${r.actorId}`;
+  const hostNote = () => {
+    const h = p.hostEffects;
+    if (!h) return null;
+    const parts = [
+      h.awaitingConfirmation ? `${h.awaitingConfirmation} waiting for confirmation` : "",
+      h.pending ? `${h.pending} pending` : "",
+      h.autoDispatched ? `${h.autoDispatched} dispatched without confirmation` : "",
+      h.failed ? `${h.failed} failed` : "",
+    ].filter(Boolean);
+    return parts.length ? `  Host-asserted effect status: ${parts.join(", ")}.` : null;
+  };
   switch (p.verdict) {
-    case "SIGNED":
+    case "SIGNED": {
       stdout.push(
         `PEOPLE SIGNED${required}: ${p.steps.length} step(s) by people, each signed by a key trusted for them over the event and the case state` +
           (p.decisions.length ? `; ${p.decisions.length} confirm/reject decision(s), each signed.` : ".")
       );
+      const note = hostNote();
+      if (note) stdout.push(note);
       return;
+    }
     case "NOT_CHECKED":
       (p.required ? stderr : stdout).push(`PEOPLE NOT CHECKED${required}: ${p.reason ?? ""}`);
       return;

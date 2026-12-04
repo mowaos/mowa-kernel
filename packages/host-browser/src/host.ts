@@ -19,6 +19,7 @@ import { anchorKey, MemoryStorage, type MowaStorage } from "./storage.js";
 import {
   AnchorImportError,
   type BundleAnchor,
+  type BundleEffectStatus,
   FlowHandleNotFoundError,
   FlowHashMismatchError,
   IdempotencyConflictError,
@@ -266,6 +267,7 @@ export class MowaBrowserHost {
   ): Promise<VerificationBundle> {
     const flows: Record<string, FlowDefinition> = {};
     const sessions: VerificationBundle["sessions"] = [];
+    const effectStatuses: BundleEffectStatus[] = [];
 
     for (const sessionId of sessionIds) {
       const session = await this.storage.getSession(sessionId);
@@ -288,6 +290,20 @@ export class MowaBrowserHost {
           }
           flows[flowHash] = flow;
         }
+        for (const effect of step.commit.outbox) {
+          const record = await this.storage.getOutbox(effect.id);
+          if (!record) continue;
+          const waited = Boolean(
+            record.awaitedConfirmation || record.status === "AWAIT_CONFIRMATION" || record.status === "REJECTED"
+          );
+          effectStatuses.push({
+            sessionId,
+            effectId: effect.id,
+            transitionId: step.commit.audit.transitionId,
+            status: record.status,
+            ...(waited ? { awaitedConfirmation: true } : {}),
+          });
+        }
       }
 
       sessions.push({
@@ -309,8 +325,9 @@ export class MowaBrowserHost {
       flows,
       sessions,
       contextData,
-      // Omitted when empty, so bundles without anchors are exactly as before 0.7.0.
+      // Omitted when empty, so bundles without anchors or effects are unchanged.
       ...(anchors.length > 0 ? { anchors } : {}),
+      ...(effectStatuses.length > 0 ? { effectStatuses } : {}),
     };
   }
 

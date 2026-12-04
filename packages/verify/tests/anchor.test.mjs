@@ -366,8 +366,10 @@ describe("mowa-verify CLI and anchors", () => {
       assert.equal(r.status, 1);
       assert.match(r.stderr, /up to step 1 of 2/);
 
-      r = run(anchored, "--trust", trustFile, "--require-anchor", "--max-anchor-age", "1d");
-      assert.equal(r.status, 1, "the anchor is dated 2026-12-03, ahead of today's clock");
+      const future = resolve(dir, "future.json");
+      writeFileSync(future, JSON.stringify({ ...bundle, anchors: issue(bundle, [{ sessionId: "S_ANCHOR", version: 1 }], { time: Date.now() + 86_400_000 }) }));
+      r = run(future, "--trust", trustFile, "--require-anchor", "--max-anchor-age", "1d");
+      assert.equal(r.status, 1, "an anchor ahead of today's clock is rejected");
       assert.match(r.stderr, /dated in the future/);
 
       r = run(anchored, "--trust", trustFile, "--json");
