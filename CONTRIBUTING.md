@@ -43,9 +43,10 @@ bash scripts/check-public.sh
 - **Caching flows.** `flowHash` leaves out the lifecycle fields (`status`,
   `effectiveFrom`, `effectiveTo`), so a cache of validated flows must key on them too.
   Otherwise a deprecated flow and its active version would share an entry.
-- **Versions.** `kernelVersion` is part of every `resultHash`, so any version bump
-  changes all result hashes even when no decision changes. Releases follow
-  [docs/releasing.md](docs/releasing.md).
+- **Versions and record formats.** Since 0.13 no hash depends on the kernel version.
+  A change to any decision, hash or formula is a new record format
+  ([docs/hashing-spec.md](docs/hashing-spec.md), section 9); within a format a release
+  may only refuse more. Releases follow [docs/releasing.md](docs/releasing.md).
 
 ## Security issues
 

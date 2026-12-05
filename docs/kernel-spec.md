@@ -6,8 +6,8 @@ effects to carry out) or an **error**. It reads no clock, performs no I/O, keeps
 state between calls and never stores anything. Identical inputs always give
 byte-identical output.
 
-This document defines that behaviour for kernel 0.5, precisely enough to write a second
-implementation. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+This document defines that behaviour for record format `mowa.record/1-draft.1`
+(kernel 0.13), precisely enough to write a second implementation. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 - Flow format: [flow-spec.md](flow-spec.md).
 - Hashes and identifiers: [hashing-spec.md](hashing-spec.md).
@@ -51,6 +51,12 @@ The whole event, with defaults applied, is hashed into `eventHash`. The kernel d
 using only `type`, `caseId` and `actor.type`; the event `timestamp` is never used as the
 decision time.
 
+**Identifiers** (since 0.13). `type`, `actor.type` and `actor.id` MUST match
+`^[A-Za-z0-9._:\-]{1,128}$`, the identifier rule of flow-spec.md, section 2. An event
+that breaks it is refused as `BAD_REQUEST`, with reason `BAD_IDENTIFIER` and the
+offending `field` and `value`, before the kernel runs. `actor.id` is covered because
+verifiers compare it: they match person keys by actor id.
+
 ### 2.2 Decision context
 
 | Field | Type | Required | Default | Meaning |
@@ -76,6 +82,7 @@ unchanged.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | Session id, chosen by the host |
+| `format` | string | The record format the session was started under (hashing-spec.md, section 9), e.g. `mowa.record/1-draft.1`. Never changes |
 | `caseId` | string | The case, copied from the start event |
 | `workflowId`, `workflowVersion` | string | The flow's `id` and `version` |
 | `flowHash` | string | The flow hash the session is pinned to |
@@ -98,7 +105,8 @@ error:
 
 Then it builds the commit:
 
-- **Session:** `id` = `sessionId`; `caseId` = `event.caseId`; `workflowId`,
+- **Session:** `id` = `sessionId`; `format` = the kernel's record format;
+  `caseId` = `event.caseId`; `workflowId`,
   `workflowVersion` and `flowHash` from the flow; `state` = `startNode`;
   `variables` = `{}`; `version` = 0; `createdAt` = `updatedAt` = `ctx.asOf`.
 - **Facts:** none. The facts hash is computed over `{"facts": {}}`.
@@ -117,6 +125,9 @@ is a name such as `SESSION_INITIALIZED`.
 returns the first error. The order is part of the specification: two implementations
 must report the same error for the same inputs.
 
+0. `session.format` is the kernel's record format, else `UNSUPPORTED_FORMAT`. A kernel
+   advances sessions of its own format only; a host runs one kernel per format
+   (hashing-spec.md, section 9.3).
 1. `flow.status` is not `DRAFT`, else `FLOW_NOT_ACTIVE`. (`DEPRECATED` is allowed, and
    the effective window is not checked: running sessions always finish.)
 2. `session.workflowId` = `flow.id` and `session.workflowVersion` = `flow.version`, else
@@ -221,6 +232,7 @@ which is an error.
 | `newSession` | The session after the step (section 2.4), with `lastResultHash` set |
 | `expectedSessionVersion` | `null` from `start` (insert); the previous version from `advance` (compare-and-swap) |
 | `audit` | The audit record (below) |
+| `kernelVersion` | The version of the kernel that made the commit, e.g. `"0.13.0"`. Information only: outside every hash, since 0.13 (before, it was in the audit record) |
 | `dedupKey` | Section 7 |
 | `outbox` | Effects to carry out: `[{id, kind, payload}]`, in `onEnter` order |
 
@@ -236,7 +248,7 @@ Audit record fields:
 | `fromState`, `toState` | Node before (`null` for `start`) and after |
 | `guardFailed` | `true` if the `onGuardFail` route was taken |
 | `workflowId`, `workflowVersion`, `flowHash` | The flow that decided |
-| `kernelVersion` | The kernel version that decided |
+| `format` | The record format, equal to the session's |
 | `decisionHash` | What the decision was based on (hashing-spec.md, 4.5) |
 | `contextRefs` | From the context |
 | `factsHash` | Hash of the declared facts used (hashing-spec.md, 4.4) |
@@ -254,6 +266,7 @@ Errors are objects with a `code` and the details shown.
 
 | Code | Details | From | Cause |
 | --- | --- | --- | --- |
+| `UNSUPPORTED_FORMAT` | `session`, `kernel` (formats) | advance | The session was started under another record format |
 | `FLOW_NOT_ACTIVE` | `flowId`, `version` | start, advance | Lifecycle (section 6) |
 | `OUTSIDE_EFFECTIVE_WINDOW` | `asOf` | start | Outside the effective window |
 | `START_UNAUTHORIZED` | `actor` | start | Actor type not in `startActors` |
@@ -271,8 +284,11 @@ Errors are objects with a `code` and the details shown.
 | `VERSION_OVERFLOW` | | advance | Session version cannot be incremented |
 | `SERIALIZATION` | `reason` | start, advance | A value could not be hashed. Not expected for inputs that were read successfully |
 
-Errors about the request itself (unreadable JSON, unknown fields, an invalid flow) are
-reported by the interface, not the kernel (host-contract.md, section 2).
+Errors about the request itself (unreadable JSON, unknown fields, an invalid flow, an
+event identifier that breaks the rule of section 2.1) are reported by the interface, not
+the kernel (host-contract.md, section 2). A session without `format`, written by kernel
+0.12.0 or earlier, is refused as `BAD_REQUEST` the same way: such sessions finish on
+the release that started them (host-contract.md, section 6.2).
 
 ## 10. Determinism
 
@@ -284,11 +300,11 @@ implementation enforces it as follows, and a second implementation MUST do the s
 - maps iterated in sorted key order, never insertion or hash order;
 - every hash over canonical JSON (hashing-spec.md, section 2).
 
-`kernelVersion` is recorded in every audit record and covered by `resultHash`, so the
-same step run by two kernel versions gives different result hashes. Every other hash
-and identifier (`flowHash`, `factsHash`, `decisionHash`, `transitionId`, effect ids,
-`dedupKey`) is independent of the kernel version. Any change to a formula in
-hashing-spec.md is a breaking change and is announced in the changelog.
+No hash depends on the kernel version. `format` is covered by `resultHash`;
+`kernelVersion` sits on the commit, outside every hash. Two releases that write the same
+format give byte-identical hashes for every step both accept (hashing-spec.md,
+section 9.2). Any change to a formula in hashing-spec.md is a new record format and is
+announced in the changelog.
 
 ## 11. Conformance
 

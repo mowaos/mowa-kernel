@@ -12,15 +12,19 @@ How a version of the kernel and its packages is released. Maintainers follow it 
 
 All crates and npm packages share one version. Crates pin each other exactly (`=X.Y.Z`), and npm packages pin `@mowaos/*` dependencies exactly. `scripts/check-public.sh` enforces this.
 
-## Why every release changes result hashes
+## Record formats and releases
 
-`kernelVersion` is part of the audit record, so `resultHash` changes with every version, even when no decision changes (see [hashing-spec.md](hashing-spec.md)). Bundles verify with the verifier of the version that recorded them: `npx @mowaos/verify@<that version> bundle.json`. A newer verifier refuses them with a version message.
+Since 0.13 no hash depends on the kernel version. Sessions and audit records carry a **record format** (`format`, [hashing-spec.md](hashing-spec.md), section 9), and `kernelVersion` sits on the commit, outside every hash. So:
 
-The spec vectors in `docs/vectors/` carry the version too. On a version bump, `npm test` fails until their `kernelVersion` and the hashes that depend on it are updated. The regression test checks that the built kernel still reproduces every version-independent hash in the vectors. When it passes, no decision changed. If a decision did change, that is a contract change: see [hashing-spec.md](hashing-spec.md) and CONTRIBUTING.
+- **A release that keeps the format** changes no hash. The spec vectors in `docs/vectors/` stay as they are, and `npm test` checks that the built kernel reproduces every hash in them. Within a format a release may only narrow what it accepts: an input that used to commit may now return an error, never a different commit (hashing-spec.md, section 9.2).
+- **A release that changes any decision, hash or formula** introduces a new format. That is a contract change: see [hashing-spec.md](hashing-spec.md) and CONTRIBUTING. The vectors get a new set for the new format, and the old set stays.
+- **The first release of a format** is its reference kernel. Verifiers replay every step of that format with it, and its `SHA256SUMS` entry is what they check the reference build against.
+
+Bundles recorded by 0.12.0 or earlier carry no format, and verify only with the release that recorded them: `npx @mowaos/verify@<that version> bundle.json`.
 
 ## Steps
 
-1. **Versions.** Set the new version in `Cargo.toml`, the workspace crate pins, the root `package.json`, every `packages/*/package.json`, and their `@mowaos/*` dependencies. Update the version-dependent fields of the spec vectors (above). Add a CHANGELOG entry.
+1. **Versions.** Set the new version in `Cargo.toml`, the workspace crate pins, the root `package.json`, every `packages/*/package.json`, and their `@mowaos/*` dependencies. If the release introduces a new record format, add its vectors (above); otherwise the vectors don't change. Add a CHANGELOG entry.
 2. **Checks.** Run `npm test`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo fmt --all -- --check` and `bash scripts/check-public.sh`. Push, and wait for CI to pass on that commit.
 3. **Tag.** Create a signed, annotated tag `vX.Y.Z` on that commit and push it. The Release workflow re-runs the gate, which checks the tag against the version. It then runs the full test suite and publishes the GitHub Release. Nothing is packaged by hand.
 4. **crates.io.** Publish in dependency order:
@@ -36,12 +40,13 @@ The spec vectors in `docs/vectors/` carry the version too. On a version bump, `n
 6. **Verify from the registries, not from the local tree:**
    - crates.io and npm both report `X.Y.Z` for every package.
    - The `.wasm` in the npm tarballs, in `SHA256SUMS` and in a local build have the same SHA-256. The build is reproducible, and CI checks this.
-   - In an empty folder, a bundle made with `npx @mowaos/mcp@X.Y.Z` passes `npx @mowaos/verify@X.Y.Z`. The previous version's verifier refuses it.
+   - In an empty folder, a bundle made with `npx @mowaos/mcp@X.Y.Z` passes `npx @mowaos/verify@X.Y.Z`.
+   - If the release keeps the record format, that bundle also passes the previous version's verifier. If it introduces a new format, the previous verifier refuses it as an unknown format, and nothing else.
 7. **Close.** Date the CHANGELOG heading.
 
 ## Releasing one npm package without a kernel release
 
-Bumping the kernel only to ship a package fix would change every `resultHash`. Instead:
+A kernel release that keeps the record format no longer changes any hash, but it still republishes every package. To ship a fix to one package alone:
 
 - Publish the package at its current version, if that version has never been published, and record it in the CHANGELOG with its own dated heading.
 - Mark the commit it was published from with a signed annotated tag `<package>-vX.Y.Z`, for example `verify-v0.5.0`. Tags that don't start with `v` don't trigger the Release workflow.

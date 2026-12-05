@@ -12,8 +12,8 @@ successful step of [`docs/vectors/kernel-conformance.json`](vectors/kernel-confo
 The flow format and the kernel's behaviour are specified in [flow-spec.md](flow-spec.md)
 and [kernel-spec.md](kernel-spec.md).
 
-Applies to kernel version 0.5.x. Any change to a formula in this document is a
-breaking change and must bump the kernel version.
+Applies to record format `mowa.record/1-draft.1` (kernel 0.13). Any change to a formula
+in this document is a new record format (section 9), never a change within one.
 
 ## 1. Notation
 
@@ -160,8 +160,11 @@ resultHash = H([newSession', audit', outbox, expectedSessionVersion])
 The kernel then writes the result into both `audit.resultHash` and
 `newSession.lastResultHash`.
 
-The audit record includes `kernelVersion`, so `resultHash` changes whenever the
-kernel version changes, even when no formula does.
+The session and the audit record carry the record format (`format`, section 9), so it
+is covered by `resultHash`. The kernel version is not: it travels next to the audit
+record, as `commit.kernelVersion` (kernel-spec.md, section 8), outside every hash. A
+release that changes no decision changes no hash. (Up to 0.12.0 the audit record held
+`kernelVersion`, so every release changed every `resultHash`.)
 
 ## 5. The audit chain
 
@@ -182,8 +185,9 @@ Given the stored audit records of a session, in version order:
    audit record and outbox, and compare with the stored value.
 2. **Check the links.** Each `prevResultHash` must equal the previous record's
    `resultHash`, and the first must be `null`.
-3. **Replay the decision** (strongest check). Run the same kernel version on the stored
-   flow, event, facts and context. It must produce an identical commit. Check the flow
+3. **Replay the decision** (strongest check). Run the reference kernel of the step's
+   record format (section 9.2) on the stored flow, event, facts and context. It must
+   produce an identical commit, apart from `kernelVersion`, which is outside every hash. Check the flow
    against `flowHash` and the facts against `factsHash` first.
 
 Steps 1 and 2 prove the record was not altered after it was written. Step 3 proves
@@ -214,3 +218,119 @@ with a pinned Rust toolchain (`rust-toolchain.toml`), a pinned `wasm-bindgen` ve
 (`Cargo.lock`) and path remapping, so the binary is byte-identical wherever it is built.
 CI builds it twice in different directories and fails if the two differ. Each release
 publishes the binary's SHA-256 in `SHA256SUMS`.
+
+## 9. Record formats
+
+### 9.1 What a format is
+
+Every session and every audit record names its **record format** in a `format` field,
+with the same value. A session keeps the format it started with for its whole life, as
+it keeps its flow hash.
+
+A format fixes everything that decides what the kernel computes: the formulas of this
+document, canonical JSON (section 2), the serialisation rules (section 3), the
+algorithm suite (section 10) and the meaning of every step (kernel-spec.md). A change to
+any of them is a new format, never a change within one.
+
+| Format | Kernel releases | Status |
+| --- | --- | --- |
+| (none) | 0.5.0 to 0.12.0 | Before formats. The audit record held `kernelVersion`; replay needs that exact release |
+| `mowa.record/1-draft.1` | 0.13 | Draft. May be replaced before 1.0 |
+| `mowa.record/1` | 1.0 | Frozen at 1.0 |
+
+Labels follow the `mowa.<thing>/<n>` style of the other typed structures
+(`mowa.verification-bundle/1`, `mowa.anchor-leaf/1`). A `-draft.<n>` suffix marks a
+format written before 1.0, which a later draft replaces.
+
+### 9.2 Releases within a format
+
+**Within a format, decision output is frozen.** A later release of the kernel that
+writes a format MAY *narrow* what it accepts: an input that an earlier release of the
+format committed MAY now return an error. It MUST NOT commit anything different: a
+different route (including an `onGuardFail` route), state, outbox, audit record or hash
+is a different decision, and needs a new format.
+
+Each format has a **reference kernel**: the WASM build of the first release that writes
+it, whose SHA-256 is published in that release's `SHA256SUMS`. Verifiers replay every
+step of a format with its reference kernel. Because later releases only narrow, every
+commit any release of the format made replays identically on the reference kernel.
+
+### 9.3 One kernel per format
+
+A kernel writes exactly one format. `start` records it in the new session, and
+`advance` refuses a session of any other format (`UNSUPPORTED_FORMAT`, kernel-spec.md,
+section 4). A host that holds sessions of several formats runs one kernel per format
+and picks it by `session.format`, using the latest release of each
+(host-contract.md, section 6.2), so every format gets its security fixes and no
+running case is stranded by an upgrade.
+
+## 10. Algorithm suite
+
+`mowa.record/1` and its drafts mean:
+
+- **SHA-256** for every hash (section 1);
+- **canonical JSON** as section 2: RFC 8785, integers only;
+- **`short(h)`** of 128 bits (32 hex characters).
+
+A different hash function, canonical form or identifier length is a different format.
+No hash carries an algorithm prefix: there is nothing to parse and nothing to
+downgrade.
+
+Signatures are not part of the format. The kernel never signs or verifies anything:
+signatures travel in `contextRefs` (opaque strings to the kernel) or in bundle fields
+outside every hash. Their algorithms are defined in section 11.
+
+## 11. Signature algorithms
+
+### 11.1 The trusted key names the algorithm
+
+A verifier checks a signature against a key it was given (`--people`, `--trust`,
+`--systems`), never a key carried in a bundle. **Each trusted key names its signature
+algorithm**, from the registry below. A record carries only the key's `keyId` and the
+signature bytes, never an algorithm name, so a forged record cannot change what a
+verifier believes about a key.
+
+A registry entry defines both the primitive and the bytes that are signed. Adding an
+entry is a verifier release; it changes no record format, because no decision depends
+on a signature.
+
+| Name | Primitive | Signed bytes | Public key | Signature |
+| --- | --- | --- | --- | --- |
+| `ed25519` | Ed25519 (RFC 8032), strict verification (anchoring.md, section 4) | The UTF-8 bytes of the canonical JSON of the typed structure (for example `mowa.person-signature/2`) | 32 bytes | 64 bytes |
+
+Every signed structure keeps its `type` tag (`mowa.person-signature/2`,
+`mowa.effect-decision/1`, `mowa.fact-signature/1`, `mowa.anchor-checkpoint/1`), so a
+signature made for one structure cannot be passed off as another.
+
+### 11.2 Key entries
+
+Key files and key options use one entry format:
+
+```
+<name>=[<algorithm>:]<base64 public key>
+```
+
+- `<name>` is what the key is trusted for: an actor id (`--people`), a log origin
+  (`--trust`) or a fact source (`--systems`). It ends at the first `=`.
+- `<algorithm>` is a registry name. Without one, the key is `ed25519`, as before 0.13:
+  `person:alice=<key>` and `person:alice=ed25519:<key>` are the same key, with the same
+  `keyId`. Base64 has no `:`, so the prefix is unambiguous.
+- A verifier MUST refuse an entry with an algorithm it does not know. That is a usage
+  error (exit code 2), never a skipped key.
+- Base64 is the standard alphabet, with padding.
+
+### 11.3 keyId
+
+- For `ed25519`: the lowercase hex SHA-256 of the raw 32-byte public key, as before.
+  No existing `keyId` changes.
+- For any other algorithm: `keyId = H({"type": "mowa.key/1", "alg": "<name>",
+  "publicKey": "<base64 public key>"})`, so keys of different algorithms never share an
+  id.
+
+### 11.4 Lengths and composite keys
+
+- A signature value has its algorithm's length. No value grammar may assume 64 bytes.
+- An algorithm that combines several primitives in one key (a composite) MUST say so in
+  its registry entry. A verifier MUST refuse a key file that lists a composite key and,
+  separately, one of its component keys: a component trusted on its own would accept a
+  signature stripped of the other components.

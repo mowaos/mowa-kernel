@@ -4,6 +4,57 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.13.0 (unreleased)
+
+**A release no longer changes evidence.** Up to 0.12.0 the audit record held
+`kernelVersion`, so every release, patches included, changed every `resultHash`, and a
+bundle verified only with the release that recorded it. From 0.13 on, sessions and audit
+records carry a **record format** instead, and `kernelVersion` moves outside every hash.
+A bundle verifies with any later verifier that supports its format.
+
+This is a contract change to sessions, audit records, commits, flows, events and
+verification (a minor version before 1.0). Every `resultHash` changes once more, because
+the audit record and the session change shape. It is the last time a release changes
+hashes without changing the format.
+
+- **Record formats** ([hashing-spec.md](docs/hashing-spec.md), section 9). Sessions and
+  audit records carry `format`, `mowa.record/1-draft.1` in this release. A session keeps
+  its format for life. `advance` refuses a session of another format
+  (`UNSUPPORTED_FORMAT`). Within a format, later releases may only refuse more, never
+  decide differently, and verifiers replay each format with its reference kernel, the
+  first release that writes it. Hosts run one kernel per format they hold sessions for
+  ([host-contract.md](docs/host-contract.md), section 6.2). `mowa.record/1` is frozen at
+  1.0.
+- **`kernelVersion` moves to the commit** (`commit.kernelVersion`), outside every hash.
+  The kernel interface gains `recordFormat()`.
+- **Algorithm suite and signature algorithms** (hashing-spec.md, sections 10 and 11).
+  A format fixes SHA-256, canonical JSON and 128-bit short identifiers. Signature
+  algorithms belong to trusted keys instead: key files may name an algorithm
+  (`person:alice=ed25519:<key>`; without one, Ed25519 as before), and `keyId` is defined
+  for keys other than Ed25519. Existing key files and keyIds are unchanged.
+- **ASCII identifiers** ([flow-spec.md](docs/flow-spec.md), section 2). Flow ids and
+  versions, node keys, event types, actor types, fact names and statuses, and effect
+  kinds must match `^[A-Za-z0-9._:\-]{1,128}$` (`BAD_IDENTIFIER` in flow validation). So
+  must an event's `type`, `actor.type` and `actor.id` (`BAD_REQUEST`, reason
+  `BAD_IDENTIFIER`).
+- **Reserved context references** ([context-refs.md](docs/context-refs.md)). Names
+  starting with `mowa.` are reserved, with fixed value grammars: `mowa.policy`,
+  `mowa.facts`, `mowa.fact.<name>` (with signed facts, `mowa.fact-signature/1`),
+  `mowa.trigger`, `mowa.auth`, `mowa.personKey` and `mowa.personSig`. Verifiers check
+  them, and gain `--systems` and `--require-fact-signatures`.
+
+**Changes that need action:**
+
+- Hosts read `commit.kernelVersion`, not `audit.kernelVersion`.
+- Hosts write the reserved `mowa.*` names, with `mowa.policy` and `mowa.trigger` on
+  every `SYSTEM` step, and carry policy documents in the bundle's `contextData`. Person
+  signatures move to `mowa.personKey` and `mowa.personSig`.
+- Identifiers, actor ids included, are ASCII. Check your flows and actor ids against the
+  rule above.
+- Sessions started by 0.12.0 or earlier have no `format`, and finish on the release that
+  started them. Bundles recorded by 0.12.0 or earlier verify with the release that
+  recorded them, as before.
+
 ## 0.12.0 (2026-12-05)
 
 Omitted decisions on effects are caught from the bundle, and the local MCP server's

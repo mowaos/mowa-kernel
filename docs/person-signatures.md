@@ -20,13 +20,18 @@ without breaking the record.
 
 ## 1. Keys
 
-- **Algorithm.** Ed25519 (RFC 8032). The public key is its raw 32 bytes, written in
-  base64 (standard alphabet, with padding).
-- **keyId.** The lowercase hex SHA-256 of the raw public key, as for anchor keys.
+- **Algorithm.** Each trusted key names its algorithm (since 0.13; hashing-spec.md,
+  section 11). Today the only one is `ed25519` (RFC 8032): the public key is its raw
+  32 bytes, written in base64 (standard alphabet, with padding).
+- **keyId.** For Ed25519, the lowercase hex SHA-256 of the raw public key, as for anchor
+  keys. For other algorithms, hashing-spec.md, section 11.3.
 - **Who a key is for.** Each trusted key is bound to one actor id that names a person:
   `person:<name>`. A key trusted for `person:alice` says nothing about `person:bob`.
-- **The people file.** One `<actor id>=<base64 public key>` entry per line. Blank lines
-  and lines starting with `#` are skipped. The actor id ends at the first `=`.
+- **The people file.** One `<actor id>=[<algorithm>:]<base64 public key>` entry per
+  line (hashing-spec.md, section 11.2). Without an algorithm the key is `ed25519`, so
+  files written before 0.13 read the same. Blank lines and lines starting with `#` are
+  skipped. The actor id ends at the first `=`. An unknown algorithm is a usage error
+  (exit code 2).
 
   ```
   # who may sign on this host
@@ -60,15 +65,20 @@ step's `ctx.contextRefs`:
 
 | Key | Value |
 | --- | --- |
-| `personKey` | The signing key's keyId |
-| `personSig` | The Ed25519 signature, base64 (64 bytes) |
+| `mowa.personKey` | The signing key's keyId |
+| `mowa.personSig` | The signature, base64, of the length the key's algorithm gives (64 bytes for Ed25519) |
+
+Before 0.13 these were named `personKey` and `personSig`. Verifiers still read the old
+names on draft formats and on bundles recorded before formats existed, but a step may
+carry the old pair or the new one, not both ([context-refs.md](context-refs.md),
+section 7).
 
 Steps by agents (actor type `AI`) are never signed with a person's key.
 
 ## 3. What a verifier checks
 
 For each step whose actor id starts with `person:`, and for any step that carries
-`personKey` or `personSig`:
+`mowa.personKey` or `mowa.personSig` (or the names from before 0.13):
 
 | Result | Meaning |
 | --- | --- |
@@ -76,7 +86,7 @@ For each step whose actor id starts with `person:`, and for any step that carrie
 | `EVENT_ONLY` | A valid 0.10.1 signature (`mowa.person-signature/1`, over `{"eventHash", "type"}` alone): it proves the event, not the state it was given in. Not a failure; not enough when signatures are required |
 | `MISSING` | A person's step with no signature |
 | `UNTRUSTED` | Signed, but by no key trusted for this actor id |
-| `MALFORMED` | `personKey` is not 64 lowercase hex characters, or `personSig` is missing |
+| `MALFORMED` | The key name is not 64 lowercase hex characters, the signature is missing or has the wrong length for the key's algorithm, or the step carries both the old and the new names |
 | `SIGNATURE_INVALID` | A trusted key, but the signature does not verify |
 
 The verdict, reported apart from integrity and anchoring:

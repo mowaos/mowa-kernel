@@ -32,7 +32,8 @@ JSON response.
 | `startJson` | `{sessionId, event, flow, ctx}` | `{status: "OK", commit}` |
 | `advanceJson` | `{session, event, flow, facts?, ctx}` | `{status: "OK", commit}` |
 | `dedupKeyJson` | `{op: "START" \| "ADVANCE", sessionId, event}` | `{status: "OK", dedupKey, intentHash}` |
-| `kernelVersion` | (none) | The version as a plain string, e.g. `"0.10.1"` |
+| `kernelVersion` | (none) | The version as a plain string, e.g. `"0.13.0"` |
+| `recordFormat` | (none) | The record format this kernel writes, as a plain string, e.g. `"mowa.record/1-draft.1"` (since 0.13) |
 
 Request and response objects follow kernel-spec.md (events, context, facts, sessions,
 commits) and reject unknown fields.
@@ -70,6 +71,11 @@ host does this automatically.
   versions of reference data used SHOULD be recorded in `ctx.contextRefs`, e.g.
   `{"feed:sanctions": "2026-11-01@<content hash>"}`. Facts MUST NOT contain personal
   data: they carry the status, not the evidence.
+- **Context references.** Names starting with `mowa.` are reserved (since 0.13): the
+  policy in force, where the facts came from, what triggered a `SYSTEM` step, how the
+  actor was authenticated, and signatures. Their meaning and value grammar are in
+  [context-refs.md](context-refs.md); verifiers check them. Every other name belongs to
+  the host. The kernel treats all of them as opaque strings.
 
 ## 3. Persisting a commit
 
@@ -163,7 +169,9 @@ must be kept:
 | Every flow version that any kept commit refers to, by `flowHash` | Replay |
 | For each step, the full **event**, the **facts as supplied**, and the **context** | Replay. The audit stores only hashes of these |
 | The reference data versions named in `contextRefs` | Checking that the facts were right |
-| The kernel version (in each audit record), and access to that kernel's release | Replay |
+| The record format (in each session and audit record), and access to that format's reference kernel (hashing-spec.md, section 9.2) | Replay |
+| The kernel version of each commit (`commit.kernelVersion`) | Information: which release made the step |
+| Every policy document named by a `mowa.policy` context reference, by its hash ([context-refs.md](context-refs.md)) | Checking which policy was in force |
 
 Retention periods are set by each customer's obligations (for example, six years for UK
 tax records).
@@ -197,8 +205,16 @@ host SHOULD be able to export everything about a case as one JSON document:
 `facts` appears on `advance` steps only, exactly as supplied. Steps are in version
 order (0, 1, 2, …), and every session's history must be complete from version 0.
 
-A verifier checks each step with the open kernel of the recorded version: recompute
-`resultHash`, check the chain, then run the step and compare the commit.
+A verifier checks each step with the reference kernel of the step's record format
+(`commit.audit.format`): recompute `resultHash`, check the chain, then run the step and
+compare the commit. Since 0.13 the top-level `kernelVersion` is information only, and a
+verifier does not refuse a bundle because it differs from its own. Steps recorded before
+formats existed (0.12.0 and earlier) have no `format`; they replay only with the exact
+kernel release that recorded them.
+
+`contextData` MAY also carry the policy documents that steps name in `mowa.policy`,
+keyed by that hash ([context-refs.md](context-refs.md), section 3). A host SHOULD
+include them, so a verifier can check which policy was in force.
 
 **Anchors (since 0.7.0, [anchoring.md](anchoring.md)).** A bundle MAY carry an `anchors`
 array. Each anchor proves that an issuer was shown a session's history up to one version,
@@ -212,6 +228,25 @@ adapters MAY support anchors with the optional `saveAnchor` and `getAnchors` met
 separately from integrity, and require them only when asked (`--require-anchor`). The browser
 host produces this format (`exportVerificationBundle`, section 8). The format is
 version 1 and may still change before 1.0; a standalone verification tool will follow.
+
+### 6.2 One kernel per record format
+
+A session is pinned to the record format it started under, as it is to its flow, and
+a kernel advances only sessions of its own format (kernel-spec.md, section 4, check 0).
+When a release introduces a new format, a host keeps its running cases where they are:
+
+- it runs one kernel per format it holds sessions for, and picks the kernel by
+  `session.format`;
+- for each format it uses the **latest** release that writes that format, so security
+  fixes reach every format. Later releases only narrow what a format accepts
+  (hashing-spec.md, section 9.2), so their commits still replay on the reference kernel;
+- it starts new sessions on the newest format;
+- sessions with no `format` (kernel 0.12.0 and earlier) finish on the release that
+  started them.
+
+Moving a running case to a new format, like moving it to a new flow version, is a
+recorded step of its own, planned for a later release. Until then a case finishes on
+the format it started under.
 
 ## 7. AI agents
 

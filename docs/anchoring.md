@@ -97,9 +97,11 @@ The issuer signs one checkpoint per tree:
   with (section 5).
 - `time` is the issuer's clock when it signed, in integer milliseconds since the Unix
   epoch.
-- The signed bytes are the checkpoint's canonical JSON. The signature is Ed25519
-  (RFC 8032), base64-encoded.
-- `keyId` is the lowercase hex SHA-256 of the raw 32-byte public key.
+- The signed bytes are the checkpoint's canonical JSON. The signature uses the
+  algorithm the trusted key names (since 0.13; hashing-spec.md, section 11), base64
+  encoded. Today that is Ed25519 (RFC 8032).
+- `keyId` is the lowercase hex SHA-256 of the raw 32-byte public key for Ed25519, and
+  as hashing-spec.md, section 11.3 gives for any other algorithm.
 
 **Ed25519, strictly.** A verifier MUST reject a signature whose `S` is not less than the
 group order L, or whose `R` is not a canonical point encoding or is of small order. A
@@ -205,9 +207,10 @@ An integrity failure exits 1 whatever the anchors say. Bad options exit 2.
 
 **Options** (`mowa-verify` and `mowa-mcp verify`):
 
-- `--trust <origin>=<base64 public key>` (repeatable), or `--trust <file>` with one such
-  entry per line (blank lines and lines starting with `#` are skipped). The origin ends at
-  the first `=`. There is no built-in key: a verifier trusts exactly the keys it is given.
+- `--trust <origin>=[<algorithm>:]<base64 public key>` (repeatable), or `--trust <file>`
+  with one such entry per line (blank lines and lines starting with `#` are skipped). The
+  origin ends at the first `=`. Without an algorithm the key is `ed25519`; an unknown
+  algorithm is a usage error (hashing-spec.md, section 11.2). There is no built-in key: a verifier trusts exactly the keys it is given.
 - `--require-anchor`: every session must have a valid, trusted anchor, or the run exits 1.
 - `--require-anchor=final`: as above, and each session's newest anchor must be at its
   final version, which proves the whole bundle complete as of that anchor's time.
@@ -270,7 +273,7 @@ exports it and verifies it.
   does (section 4).
 
 The leaves use synthetic `resultHash` values, so these vectors don't change when the
-kernel version does.
+record format does.
 
 ## 9. Open items
 
@@ -280,5 +283,9 @@ kernel version does.
   second, optional attestation, added if a customer asks.
 - **Consistency proofs** (RFC 9162, section 2.1.4), so a verifier holding two
   checkpoints can prove the log only grew.
+- **Co-signing old checkpoints with a new key** (for example a post-quantum one). An
+  issuer that adds a signature to checkpoints it issued earlier MUST sign what its own
+  stored log holds, never a checkpoint submitted to it, or a forged checkpoint could
+  gain a valid new signature.
 - **Key rotation and revocation** for the hosted issuer. A pinned MO·WA issuer key ships
   in `@mowaos/verify` only once this policy exists.

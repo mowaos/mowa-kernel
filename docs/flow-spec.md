@@ -5,7 +5,8 @@ that move a case between them (transitions), the conditions on those moves (guar
 and the actions to take on arrival (effects). The kernel runs flows; it never changes
 them.
 
-This document defines the flow format for kernel 0.5. The key words MUST, MUST NOT,
+This document defines the flow format for kernel 0.13 (record format
+`mowa.record/1-draft.1`). The key words MUST, MUST NOT,
 SHOULD and MAY are used as in RFC 2119.
 
 - Shape: [`schemas/flow.schema.json`](schemas/flow.schema.json) (JSON Schema 2020-12).
@@ -85,6 +86,27 @@ Rules that apply throughout:
   them in the same safe range.
 - **Strings** are compared exactly: case-sensitive, no trimming, no Unicode
   normalisation. `"ACTIVE"` is valid; `"active"` is rejected.
+- **Identifiers are ASCII** (since 0.13). These strings MUST match
+  `^[A-Za-z0-9._:\-]{1,128}$`: letters, digits, `.`, `_`, `:` and `-`, 1 to 128 of
+  them:
+  - the flow's `id` and `version`;
+  - node keys;
+  - transition keys (event types);
+  - every entry of `startActors` and of each `allowedActors` (actor types);
+  - declared fact names and each of their allowed statuses;
+  - effect `kind`s.
+
+  Every other string that names one of these (`startNode`, `to`, `onGuardFail`, a
+  guard's `target` and `status`) must equal an identifier that is checked, so it is
+  covered too, and is reported by its own rule (section 9) when it doesn't match one. A
+  guard's `prefix` uses the same characters, 1 to 128 of them; it need not equal a whole
+  fact name (`doc:` is a valid prefix). Free text is not covered: `description`, node
+  `type` and effect payloads stay free and are hashed exactly as given.
+
+  Why ASCII and not Unicode normalisation: identifiers are compared byte for byte by
+  every implementation, for as long as records are kept. Normalisation would put Unicode
+  tables in the kernel, and those change with Unicode versions. Words people read belong
+  in labels, which hosts keep outside the flow.
 - **Object key order** in the document does not matter.
 
 ## 3. Nodes
@@ -175,7 +197,9 @@ An event carries an actor `{type, id}`. Permissions are by **actor type** only:
 - each transition's `allowedActors` lists the types that may trigger it.
 
 The actor `id` is recorded in the audit trail but never used for permission. Mapping
-real users to actor types (and checking who they are) is the host's job.
+real users to actor types (and checking who they are) is the host's job. Since 0.13 the
+actor `id` follows the identifier rule of section 2 too (kernel-spec.md, section 2.1),
+because verifiers compare it with the actor ids their keys are trusted for.
 
 Actor lists are **sets**: order and duplicates do not matter, and the hash uses the
 values sorted with duplicates removed. Each list MUST be non-empty, and no entry may be
@@ -212,6 +236,7 @@ problem it finds, not just the first. Each problem has a `code` and the details 
 | `START_NODE_CANNOT_BE_TERMINAL` | `node` | The start node is terminal |
 | `NO_START_ACTORS` | | `startActors` is empty |
 | `EMPTY_START_ACTOR` | | An entry in `startActors` is empty or whitespace |
+| `BAD_IDENTIFIER` | `field`, `value` | An identifier breaks the rule of section 2. `field` is one of `id`, `version`, `node`, `event`, `startActors`, `allowedActors`, `fact`, `status`, `prefix`, `kind`. Where an `EMPTY_…` code covers an empty or whitespace-only string, that code is reported instead, never both. The rule is checked in this layer, not in the JSON Schema, so the schema still describes exactly what the kernel can read Reported once per distinct `field` and `value` |
 | `NODE_ID_MISMATCH` | `key`, `id` | A node's `id` differs from its key |
 | `DEAD_END` | `node` | A non-terminal node has no transitions |
 | `TERMINAL_HAS_TRANSITIONS` | `node` | A terminal node has transitions |
