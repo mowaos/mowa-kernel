@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.12.0
+## 0.12.0 (2026-12-05)
 
 Omitted decisions on effects are caught from the bundle, and the local MCP server's
 OS-user isolation check allows the separated-user setup cleanly. Decisions are unchanged:
