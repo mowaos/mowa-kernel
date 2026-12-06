@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.13.0
+## 0.13.0 (2026-12-06)
 
 **A release no longer changes evidence.** Up to 0.12.0 the audit record held
 `kernelVersion`, so every release, patches included, changed every `resultHash`, and a
