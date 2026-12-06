@@ -78,6 +78,7 @@ async function buildSampleBundle({ deprecateBeforeExport = false } = {}) {
   const storage = new MemoryStorage();
   const kernel = new WasmKernelBridge(wasmPkg);
   const host = new MowaBrowserHost(kernel, {
+    requireSystemReferences: false, // these tests check replay, not references
     storage,
     outboxDispatcher: new OutboxDispatcher(storage),
   });
@@ -306,7 +307,7 @@ describe("@mowaos/verify", () => {
     let report = await verifyBundle(bundle);
     assert.equal(report.ok, true, JSON.stringify(report.errors));
     assert.deepEqual(report.recordFormats, [format]);
-    assert.deepEqual(report.verifierRecordFormats, [format]);
+    assert.deepEqual(report.verifierRecordFormats, [format, "mowa.record/1-draft.1"], "its own format, then each bundled reference kernel's");
 
     // A format this verifier has no reference kernel for is refused, step by step.
     const other = clone(bundle);

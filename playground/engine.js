@@ -35,6 +35,8 @@ export async function createEngine({ host: hostLib, verify, kernel, preset }) {
     return new hostLib.MowaBrowserHost(new hostLib.WasmKernelBridge(kernel), {
       storage,
       outboxDispatcher: outbox,
+      // The presets are demos with no host policy, so their SYSTEM steps name none.
+      requireSystemReferences: false,
     });
   }
 

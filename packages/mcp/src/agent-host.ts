@@ -20,6 +20,7 @@ import {
   type BundleAnchor,
   type Commit,
   type EffectExecutionResult,
+  type FactValue,
   type FlowDefinition,
   type OutboxRecord,
   type StepRecord,
@@ -56,6 +57,8 @@ export type EffectHandler = (record: OutboxRecord, receipt: EffectReceipt) => Pr
 export interface AgentHostOptions {
   db: DatabaseSync;
   kernel: WasmKernelModule;
+  /** Kernels of older record formats, for cases started under them (since 0.14). */
+  olderKernels?: WasmKernelModule[];
   /** Flow for new cases. Optional for the review commands, which use each case's pinned flow. */
   flow?: FlowDefinition;
   /** JSON file of facts ({ "check:x": "PASS" }), read on every decision. */
@@ -103,7 +106,7 @@ export interface CaseView {
   /** Effects waiting for a person to confirm. */
   awaitingConfirmation: { effectId: string; kind: string; payload: unknown }[];
   /** Facts the host currently supplies. Read-only: they come from the host, not the caller. */
-  facts: Record<string, string>;
+  facts: Record<string, FactValue>;
 }
 
 export interface Committed {
@@ -170,7 +173,11 @@ export class AgentHost implements McpHost {
         handler ? handler(record, await this.receipt(record)) : "AWAIT_CONFIRMATION"
       );
     }
-    this.host = new MowaBrowserHost(new WasmKernelBridge(options.kernel), { storage: this.storage, outboxDispatcher: outbox });
+    this.host = new MowaBrowserHost(new WasmKernelBridge(options.kernel), {
+      storage: this.storage,
+      outboxDispatcher: outbox,
+      olderKernels: (options.olderKernels ?? []).map((k) => new WasmKernelBridge(k)),
+    });
   }
 
   static async open(options: AgentHostOptions): Promise<AgentHost> {
@@ -184,7 +191,7 @@ export class AgentHost implements McpHost {
   }
 
   /** Facts from the host's file. The caller of a tool never supplies these. */
-  readFacts(): Record<string, string> {
+  readFacts(): Record<string, FactValue> {
     return this.readFactsFile().facts;
   }
 
@@ -193,7 +200,7 @@ export class AgentHost implements McpHost {
    * records that hash in `contextRefs["mowa.facts"]` as `file:<sha256>` (context-refs.md,
    * section 4), so an edited facts file shows in the record (host-contract.md, section 7).
    */
-  private readFactsFile(): { facts: Record<string, string>; ref?: string } {
+  private readFactsFile(): { facts: Record<string, FactValue>; ref?: string } {
     const path = this.options.factsPath;
     if (!path || !existsSync(path)) return { facts: {} };
     const bytes = readFileSync(path);
@@ -201,9 +208,10 @@ export class AgentHost implements McpHost {
     const raw: unknown = JSON.parse(bytes.toString("utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Facts file ${path} must hold a JSON object.`);
     for (const [k, v] of Object.entries(raw)) {
-      if (typeof v !== "string") throw new Error(`Fact '${k}' in ${path} must be a string status.`);
+      const ok = typeof v === "string" || (typeof v === "number" && Number.isSafeInteger(v));
+      if (!ok) throw new Error(`Fact '${k}' in ${path} must be a string status or an integer.`);
     }
-    return { facts: raw as Record<string, string>, ref };
+    return { facts: raw as Record<string, FactValue>, ref };
   }
 
   private makeEvent(caseId: string, type: string, actor: ActorRef, payload: Record<string, unknown>) {
@@ -298,7 +306,7 @@ export class AgentHost implements McpHost {
     }
     const payload = this.checkPayload(params.payload);
     if (!("value" in payload)) return { ...payload, current };
-    let facts: Record<string, string>;
+    let facts: Record<string, FactValue>;
     let factsRef: string | undefined;
     try {
       ({ facts, ref: factsRef } = this.readFactsFile());
@@ -419,7 +427,7 @@ export class AgentHost implements McpHost {
     const flow = await this.flowOf(session);
     const node = flow.nodes[session.state];
     const transitions = Object.entries(node?.transitions ?? {});
-    let facts: Record<string, string> = {};
+    let facts: Record<string, FactValue> = {};
     try {
       const all = this.readFacts();
       const declared = flow.declaredFacts ?? {};

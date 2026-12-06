@@ -20,7 +20,7 @@ export interface MowaKernel {
    */
   kernelVersion(): string;
   /**
-   * The record format this kernel writes, e.g. `"mowa.record/1-draft.1"`. Recorded in
+   * The record format this kernel writes, e.g. `"mowa.record/1-draft.2"`. Recorded in
    * every session and audit record and covered by `resultHash` (since 0.13).
    */
   recordFormat(): string;
@@ -45,4 +45,13 @@ export interface LoadKernelOptions {
    * when your environment serves it from somewhere else. Ignored in Node.
    */
   wasm?: WasmSource;
+}
+
+export interface LoadKernelsOptions extends LoadKernelOptions {
+  /**
+   * Browser entry only: where each older kernel's `.wasm` comes from, by record format
+   * (e.g. `{"mowa.record/1-draft.1": chrome.runtime.getURL("draft.1/mowa_wasm_bg.wasm")}`).
+   * Defaults to `wasm/<format folder>/mowa_wasm_bg.wasm` in the package. Ignored in Node.
+   */
+  olderWasm?: Record<string, WasmSource>;
 }

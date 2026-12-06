@@ -10,8 +10,8 @@ npm install @mowaos/kernel
 import { loadKernel } from "@mowaos/kernel";
 
 const kernel = await loadKernel();
-kernel.kernelVersion(); // "0.13.0"
-kernel.recordFormat(); // "mowa.record/1-draft.1"
+kernel.kernelVersion(); // "0.14.0"
+kernel.recordFormat(); // "mowa.record/1-draft.2"
 ```
 
 `loadKernel()` returns the kernel's JSON boundary: `loadFlowJson`, `startJson`, `advanceJson`, `dedupKeyJson`, `kernelVersion` and `recordFormat` (since 0.13). Each call takes and returns a JSON string, as described in the [kernel specification](https://github.com/mowaos/mowa-kernel/blob/main/docs/kernel-spec.md) and [host contract](https://github.com/mowaos/mowa-kernel/blob/main/docs/host-contract.md). The first call loads the binary; later calls return the same instance.
@@ -26,6 +26,22 @@ kernel.recordFormat(); // "mowa.record/1-draft.1"
 | Anywhere else | Pass the bytes or a `Response`: `loadKernel({ wasm: bytes })`. |
 
 The server must send `.wasm` files as `application/wasm`.
+
+## Sessions of older record formats (since 0.14)
+
+A session keeps the record format it started under, and a kernel advances only sessions of its own format ([host contract](https://github.com/mowaos/mowa-kernel/blob/main/docs/host-contract.md), section 6.2). So the package also ships the latest kernel of each older format: 0.13.1 for `mowa.record/1-draft.1`, in `wasm/draft.1/`, checked against the SHA-256 of its published WASM (`older-kernels.json`, `OLDER_KERNELS`).
+
+```js
+import { loadKernels } from "@mowaos/kernel";
+import { MowaBrowserHost, WasmKernelBridge } from "@mowaos/host-browser";
+
+const [kernel, ...older] = await loadKernels(); // draft.2, then draft.1
+const host = new MowaBrowserHost(new WasmKernelBridge(kernel), {
+  olderKernels: older.map((k) => new WasmKernelBridge(k)),
+});
+```
+
+New sessions start on the newest format; open draft.1 sessions finish on the draft.1 kernel. A host with no older sessions can keep using `loadKernel()`. In browsers, `loadKernels({ olderWasm: { "mowa.record/1-draft.1": url } })` says where each older `.wasm` is served from, as `wasm` does for the newest; in Node, each older binary is hashed before it is used.
 
 ## With the browser host and the verifier
 
@@ -50,4 +66,4 @@ const report = await verifyBundle(await host.exportVerificationBundle([sessionId
 sha256sum node_modules/@mowaos/kernel/wasm/mowa_wasm_bg.wasm
 ```
 
-The kernel version is recorded in every audit record, so replaying a decision needs the version that made it. Pin `@mowaos/kernel` to an exact version in production.
+Since 0.13 no hash depends on the kernel version: a decision replays on any release of its record format. Pin `@mowaos/kernel` to an exact version in production all the same.

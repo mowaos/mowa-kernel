@@ -200,7 +200,7 @@ test("6. benchmark: flowHandle avoids re-parsing & hashing overhead", () => {
 test("7. fault injection & instance survivability", () => {
   // Missing flow handle
   const badHandle = call(kernel.advanceJson, {
-    session: { id: "S", format: kernel.recordFormat(), caseId: "C", workflowId: "W", workflowVersion: "1", flowHash: "H", state: "A", variables: {}, version: 1, createdAt: 0, updatedAt: 0 },
+    session: { id: "S", format: kernel.recordFormat(), caseId: "C", workflowId: "W", workflowVersion: "1", flowHash: "H", state: "A", variables: {}, version: 1, createdAt: 0, updatedAt: 0, stateEnteredAt: 0 },
     event: event("E"),
     flow: "nonexistent_flow_handle_xyz",
     facts: {},

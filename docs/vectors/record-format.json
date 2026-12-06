@@ -1,6 +1,6 @@
 {
   "description": "Record formats and trusted keys (docs/hashing-spec.md, sections 9 to 11). `format` is the record format of this release's vectors. `keyEntries`: key entries as key files and options give them (section 11.2): `valid` false is a usage error (exit code 2). Entries naming the same Ed25519 key give the same keyId, with or without `ed25519:`. `keyIdFormula`: the keyId of a key of an algorithm other than Ed25519 (section 11.3); `example-alg` is not in the registry, and only shows the formula.",
-  "format": "mowa.record/1-draft.1",
+  "format": "mowa.record/1-draft.2",
   "keyEntries": [
     {
       "entry": "person:alice=gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",

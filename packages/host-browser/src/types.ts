@@ -30,7 +30,7 @@ export interface CanonicalEvent {
 
 export interface WorkflowSession {
   id: string;
-  /** Record format the session was started under, e.g. `"mowa.record/1-draft.1"` (since 0.13). */
+  /** Record format the session was started under, e.g. `"mowa.record/1-draft.2"` (since 0.13). */
   format: string;
   caseId: string;
   workflowId: string;
@@ -41,6 +41,11 @@ export interface WorkflowSession {
   version: number;
   createdAt: number;
   updatedAt: number;
+  /**
+   * `asOf` of the step that moved the session into its current state (since 0.14,
+   * format draft.2). Absent in draft.1 sessions.
+   */
+  stateEnteredAt?: number;
   lastResultHash?: string | null;
 }
 
@@ -49,8 +54,11 @@ export interface DecisionContext {
   contextRefs: Record<string, string>;
 }
 
+/** A fact value: a status, or (since 0.14) an integer, e.g. a time in epoch ms. */
+export type FactValue = string | number;
+
 export interface DecisionFacts {
-  facts: Record<string, string>;
+  facts: Record<string, FactValue>;
 }
 
 export interface SideEffect {
@@ -119,7 +127,8 @@ export interface FlowDefinition {
   startNode: string;
   startActors: string[];
   description?: string;
-  declaredFacts?: Record<string, string[]>;
+  /** Allowed statuses, or (since 0.14) an integer type `{type: "int", min, max}`. */
+  declaredFacts?: Record<string, string[] | { type: "int"; min: number; max: number }>;
   nodes: Record<string, FlowNode>;
   effectiveFrom: number;
   effectiveTo?: number | null;

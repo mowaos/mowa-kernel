@@ -89,6 +89,10 @@ function sampleFlow() {
   };
 }
 
+// The tests below check other rules of the contract with bare SYSTEM steps, so they opt
+// out of requireSystemReferences (on by default since 0.14); test 23 checks it.
+const OTHER_RULES = Object.freeze({ requireSystemReferences: false });
+
 export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperFlow }) {
   const {
     MowaBrowserHost,
@@ -111,7 +115,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("1. installFlow validates, caches in WASM, and stores in storage", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
 
       const flow = sampleFlow();
       const { flowHash, flowHandle } = await host.installFlow(flow);
@@ -126,7 +130,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("2. startSession creates session version 0 and writes atomic 4-store commit", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       const sessionId = "SESSION_101";
@@ -170,7 +174,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("3. idempotent start: duplicate start event returns cached commit immediately", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       const startParams = {
@@ -200,7 +204,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     it("4. advanceSession transitions state, increments version, and chains audit hashes", async () => {
       const storage = await makeStorage();
       const outbox = new OutboxDispatcher(storage);
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       const sessionId = "SESSION_ADV_1";
@@ -256,7 +260,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     it("5. guard failure routes deterministically to REVIEW with Pre-fill outbox", async () => {
       const storage = await makeStorage();
       const outbox = new OutboxDispatcher(storage);
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       const sessionId = "SESSION_REVIEW_1";
@@ -305,7 +309,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     it("6. outbox dispatcher handles AWAIT_CONFIRMATION without attempt increment, reject, and confirm", async () => {
       const storage = await makeStorage();
       const outbox = new OutboxDispatcher(storage, { maxAttempts: 3 });
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       let emailDrafted = false;
@@ -388,7 +392,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
         unhandledGraceIntervalMs: 1000,
         maxUnhandledGraceMs: 5000,
       });
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       // Register handler for INTAKE effect but leave REQUEST_REVIEW unhandled
@@ -467,7 +471,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
         unhandledGraceIntervalMs: 500,
         maxUnhandledGraceMs: 1000,
       });
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       const sessionId = "SESSION_REQUEUE_GRACE";
@@ -538,7 +542,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("8. idempotency conflict: reusing dedupKey with altered event intent throws IdempotencyConflictError", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       const sessionId = "SESSION_IDEM_CONFLICT";
@@ -591,7 +595,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("9. wasm cache eviction auto-reload: evicted flow reloads seamlessly from storage", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
 
       // Install 35 distinct flows to exceed the 32-capacity WASM cache
       const flows = [];
@@ -630,7 +634,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     it("10. concurrent calls on same session serialize with zero CAS conflicts", async () => {
       const storage = await makeStorage();
       const lock = new MemorySessionLock();
-      const host = new MowaBrowserHost(kernel, { storage, lock });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, lock });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       const sessionId = "SESSION_CONCURRENT";
@@ -682,7 +686,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     it("11. getOutboxByStatus queries outbox records by status", async () => {
       const storage = await makeStorage();
       const outbox = new OutboxDispatcher(storage);
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
 
       outbox.registerHandler("EMIT_INTAKE_NOTIFICATION", async () => "AWAIT_CONFIRMATION");
@@ -719,7 +723,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("12. every step's inputs are kept, and an exported bundle replays to identical commits", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: new OutboxDispatcher(storage) });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: new OutboxDispatcher(storage) });
       const { flowHash } = await host.installFlow(sampleFlow());
       const sessionId = "SESSION_REPLAY";
       const ev = (id, type, actor, ts) => ({
@@ -765,7 +769,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("13. export refuses a session without a complete step history", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: new OutboxDispatcher(storage) });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: new OutboxDispatcher(storage) });
       const { flowHash } = await host.installFlow(sampleFlow());
       const commit = await host.startSession({
         sessionId: "S_OLD",
@@ -778,7 +782,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
       await legacy.saveFlow(flowHash, sampleFlow());
       await legacy.atomicCommit("S_OLD", null, commit, { intentHash: "x", inputs: { call: "start", event: {}, ctx: {} } });
       await clearSteps(legacy);
-      const legacyHost = new MowaBrowserHost(kernel, { storage: legacy, outboxDispatcher: new OutboxDispatcher(legacy) });
+      const legacyHost = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage: legacy, outboxDispatcher: new OutboxDispatcher(legacy) });
       await assert.rejects(legacyHost.exportVerificationBundle(["S_OLD"]), (err) => {
         assert.ok(err instanceof IncompleteStepHistoryError);
         assert.equal(err.name, "IncompleteStepHistoryError");
@@ -794,7 +798,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     it("14. the host decides and stores a snapshot of its inputs, not the caller's live objects", async () => {
       // Storage that waits before writing, as IndexedDB does while it opens the database.
       const storage = slowCommits(await makeStorage());
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const flow = sampleFlow();
       const { flowHash } = await host.installFlow(flow);
       flow.nodes.INTAKE.type = "changed after install";
@@ -837,7 +841,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("15. a commit decided on a stale session version is refused and writes nothing", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const { flowHash } = await host.installFlow(sampleFlow());
       const ev = (id, type, ts) => ({
         id, type, source: "test", caseId: "CASE_CAS", timestamp: ts,
@@ -869,7 +873,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("16. anchors: imported only when they fit the records, exported only when present", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const { flowHash } = await host.installFlow(sampleFlow());
       const ev = (id, type, ts) => ({
         id, type, source: "test", caseId: "CASE_ANCHOR", timestamp: ts,
@@ -916,7 +920,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
       const bare = new Proxy(storage, {
         get: (t, k) => (k === "saveAnchor" || k === "getAnchors" ? undefined : typeof t[k] === "function" ? t[k].bind(t) : t[k]),
       });
-      const bareHost = new MowaBrowserHost(kernel, { storage: bare });
+      const bareHost = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage: bare });
       assert.equal("anchors" in (await bareHost.exportVerificationBundle(["S_ANC"])), false);
       await assert.rejects(bareHost.importAnchors([a0]), /does not support anchors/);
     });
@@ -939,7 +943,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
         },
       });
       const outbox = new OutboxDispatcher(storage);
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
       let calls = 0;
       outbox.registerHandler("EMIT_INTAKE_NOTIFICATION", async () => {
@@ -964,7 +968,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     /** A case whose REQUEST_REVIEW effect waits for a person (as in test 6). */
     async function awaitingEffect(storage, outbox, sessionId) {
-      const host = new MowaBrowserHost(kernel, { storage, outboxDispatcher: outbox });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, outboxDispatcher: outbox });
       const { flowHash } = await host.installFlow(sampleFlow());
       outbox.registerHandler("EMIT_INTAKE_NOTIFICATION", async () => "SUCCESS");
       outbox.registerHandler("REQUEST_REVIEW", async () => "AWAIT_CONFIRMATION");
@@ -1030,7 +1034,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("19. a flow changed in storage behind the host's back is refused, not run", async () => {
       const storage = await makeStorage();
-      const { flowHash } = await new MowaBrowserHost(kernel, { storage }).installFlow(sampleFlow());
+      const { flowHash } = await new MowaBrowserHost(kernel, { ...OTHER_RULES, storage }).installFlow(sampleFlow());
       const swapped = sampleFlow();
       swapped.startActors = ["SYSTEM", "OPERATOR", "AI"];
       // Written straight to storage, under the old hash, as someone with database access could.
@@ -1041,7 +1045,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
         assert.deepEqual(await storage.getFlow(flowHash), sampleFlow());
         return;
       }
-      const fresh = new MowaBrowserHost(kernel, { storage }); // nothing cached: it reads storage
+      const fresh = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage }); // nothing cached: it reads storage
       const event = {
         id: "E_SWAP", type: "INIT", source: "test", caseId: "CASE_SWAP", timestamp: 1, idempotencyKey: "k_swap",
         actor: { type: "AI", id: "agent" }, payload: {},
@@ -1078,7 +1082,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     });
     it("21. sessions are pinned to their record format; advance runs the kernel of that format", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const { flowHash } = await host.installFlow(sampleFlow());
       const format = wasmPkg.recordFormat();
       const start = await host.startSession({
@@ -1119,7 +1123,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
           },
         });
       for (const [f, want] of [["mowa.record/0-test", "mowa.record/0-test"], [undefined, null]]) {
-        const other = new MowaBrowserHost(kernel, { storage: withFormat(f) });
+        const other = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage: withFormat(f) });
         await assert.rejects(other.advanceSession(step(1)), (err) => err instanceof UnsupportedFormatError && err.sessionFormat === want);
       }
 
@@ -1135,13 +1139,13 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
         startJson: (req) => wasmPkg.startJson(req),
         kernelVersion: () => "0.0.0-test",
       };
-      const both = new MowaBrowserHost(kernel, { storage: withFormat("mowa.record/0-test"), olderKernels: [new WasmKernelBridge(olderPkg)] });
+      const both = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage: withFormat("mowa.record/0-test"), olderKernels: [new WasmKernelBridge(olderPkg)] });
       assert.deepEqual(both.recordFormats(), [format, "mowa.record/0-test"]);
       await assert.rejects(both.advanceSession(step(1)), (err) => err instanceof KernelExecutionError && err.details.error.code === "UNSUPPORTED_FORMAT");
       assert.equal(calls, 1, "the older kernel ran, not the main one");
 
       // Two kernels of one format are refused: a host runs the latest release of each.
-      assert.throws(() => new MowaBrowserHost(kernel, { storage, olderKernels: [kernel] }), /Two kernels/);
+      assert.throws(() => new MowaBrowserHost(kernel, { ...OTHER_RULES, storage, olderKernels: [kernel] }), /Two kernels/);
 
       // The session's own format advances as before.
       const next = await host.advanceSession(step(1));
@@ -1151,7 +1155,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
 
     it("22. identifiers and reserved context references are checked before the kernel runs", async () => {
       const storage = await makeStorage();
-      const host = new MowaBrowserHost(kernel, { storage });
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
       const { flowHash } = await host.installFlow(sampleFlow());
       const event = (actor, n) => ({ id: `E${n}`, type: "INITIALIZE", source: "t", caseId: "C_REF", timestamp: 1, idempotencyKey: `ref-${n}`, actor, payload: {} });
       const startWith = (refs, n, actor = { type: "SYSTEM", id: "sys" }) =>
@@ -1193,19 +1197,20 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
       }
     });
 
-    it("23. with requireSystemReferences, a SYSTEM step must name its policy and trigger; others need not", async () => {
+    it("23. by default (requireSystemReferences), a SYSTEM step must name its policy and trigger; others need not", async () => {
       const storage = await makeStorage();
       const h = "b".repeat(64);
       const event = (actor, n, type = "INITIALIZE") => ({ id: `R${n}`, type, source: "t", caseId: `C_SYS_${n}`, timestamp: 1, idempotencyKey: `sys-${n}`, actor, payload: {} });
       const system = { type: "SYSTEM", id: "timer:docs" };
       const operator = { type: "OPERATOR", id: "op" };
 
-      // Off by default: a SYSTEM step without them is accepted, as in 0.13.0.
-      const lenient = new MowaBrowserHost(kernel, { storage });
+      // Opted out: a SYSTEM step without them is accepted, as by default in 0.13.
+      const lenient = new MowaBrowserHost(kernel, { storage, requireSystemReferences: false });
       const { flowHash } = await lenient.installFlow(sampleFlow());
       await lenient.startSession({ sessionId: "S_SYS_0", event: event(system, 0), flowHash, ctx: { asOf: 1, contextRefs: {} } });
 
-      const strict = new MowaBrowserHost(kernel, { storage, requireSystemReferences: true });
+      // On by default since 0.14.
+      const strict = new MowaBrowserHost(kernel, { storage });
       await strict.installFlow(sampleFlow());
       const start = (n, actor, refs) => strict.startSession({ sessionId: `S_SYS_${n}`, event: event(actor, n), flowHash, ctx: { asOf: 1, contextRefs: refs } });
       await assert.rejects(start(1, system, {}), (e) => e instanceof ValidationError && e.path === "context.contextRefs.mowa.policy");

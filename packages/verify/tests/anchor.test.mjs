@@ -88,7 +88,7 @@ function flow() {
 /** A real three-step bundle from the host; `note` changes the last step's payload. */
 async function bundleOf(sessionId = "S_ANCHOR", note = "first") {
   const storage = new MemoryStorage();
-  const host = new MowaBrowserHost(new WasmKernelBridge(wasmPkg), { storage, outboxDispatcher: new OutboxDispatcher(storage) });
+  const host = new MowaBrowserHost(new WasmKernelBridge(wasmPkg), { storage, outboxDispatcher: new OutboxDispatcher(storage), requireSystemReferences: false });
   const { flowHash } = await host.installFlow(flow());
   const ev = (id, type, ts, payload = {}) => ({ id, type, source: "test", caseId: "C", timestamp: ts, idempotencyKey: id, actor: { type: "SYSTEM", id: "s" }, payload });
   await host.startSession({ sessionId, event: ev("e0", "INIT", 1), flowHash, ctx: { asOf: 1 } });

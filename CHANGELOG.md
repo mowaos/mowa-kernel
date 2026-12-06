@@ -6,7 +6,7 @@ the JSON contract or a hash formula, and the entry will say so.
 
 ## 0.14.0 (unreleased)
 
-Draft: the specs are written first and reviewed before any code.
+Not released yet.
 
 **Time-based decisions are replayed, not asserted.** A flow can now say "at most two
 hours in this state" or "at or past the due date" itself, and the kernel computes it from
@@ -29,6 +29,8 @@ started under draft.1 finish on the draft.1 kernel, which ships in the same pack
   `audit.format` error). The 0.14 verifier reads both formats.
 - **Integer facts are integers.** For a fact declared as an integer, the string `"42"` is
   refused (`INVALID_FACT_VALUE`), never converted.
+- **A draft.2 session must carry `stateEnteredAt`.** Hosts store sessions as the kernel
+  returns them; one written by hand without it is `BAD_REQUEST`.
 
 ### Record format `mowa.record/1-draft.2`
 
@@ -63,8 +65,27 @@ started under draft.1 finish on the draft.1 kernel, which ships in the same pack
   `loadKernel()` returns the newest, as before.
 - `@mowaos/verify`: ships the reference kernel of each format (0.13.0 for draft.1) and
   replays every step on the reference kernel of its format.
-- `@mowaos/host-browser`: `requireSystemReferences` on by default.
-- `@mowaos/mcp`: runs both formats.
+- `@mowaos/host-browser`: `requireSystemReferences` on by default; integer facts accepted
+  (safe integers); `stateEnteredAt` in the session type. The shared conformance suite opts
+  its other tests out with `requireSystemReferences: false`, and test 23 checks the
+  default.
+- `@mowaos/mcp`: loads both kernels, so cases already in its database finish on their
+  format; a facts file may hold integers.
+
+### Vectors and checks
+
+- The draft.1 vector set moves to `docs/vectors/draft.1/` and keeps replaying under the
+  draft.1 reference kernel (`vectors` in `reference-kernels.json`; `MOWA_VECTORS_DIR`
+  for the JS runners). The top-level set is draft.2: the same cases, plus cases for
+  `stateEnteredAt` (a self-loop, an `onGuardFail` back to the same state), every
+  comparator, the offset, `state_age` at and past its limit, every `INVALID_FACT_VALUE`
+  reason, `GUARD_OVERFLOW` (also in a branch that cannot change the result), and every
+  `BAD_FACT_TYPE` reason.
+- The independent hasher (`js-smoke/spec-lib.mjs`) applies the `offsetMs` default and
+  checks the `stateEnteredAt` rule on every successful step.
+- The corpus scenario gains a draft.2 case using all three comparison guards and a
+  self-loop. Until 0.14.0 is published and pinned, draft.2 has no reference kernel, so the
+  "same record as the reference" check skips it.
 
 Not in 0.14: moving a running case to a new format or flow version, and a schema for the
 policy document. Both are planned for 0.15.

@@ -9,4 +9,4 @@ export * from "./context-refs.js";
 export * from "./format.js";
 export * from "./options.js";
 export { jsonEqual, verifyBundleWith } from "./verify-core.js";
-export { loadWasmModule, verifyBundle } from "./verify.js";
+export { loadReferenceKernels, loadWasmModule, verifyBundle } from "./verify.js";

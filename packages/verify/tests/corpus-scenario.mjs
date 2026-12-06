@@ -50,8 +50,60 @@ export const corpusFlow = {
   },
 };
 
+/**
+ * Draft.2 and later (since 0.14): a flow that decides on time and integer facts, with all
+ * three comparison guards and a self-loop that must not reset the time in state.
+ */
+export const corpusTimedFlow = {
+  id: "CORPUS_TIMED",
+  version: "1.0.0",
+  status: "ACTIVE",
+  startNode: "OPEN",
+  startActors: ["SYSTEM"],
+  effectiveFrom: 0,
+  declaredFacts: {
+    "case:due_at": { type: "int", min: 0, max: 9007199254740991 },
+    "order:quantity": { type: "int", min: 0, max: 1000 },
+  },
+  nodes: {
+    OPEN: {
+      id: "OPEN",
+      type: "t",
+      tier: "T1",
+      transitions: {
+        REMIND: { to: "OPEN", allowedActors: ["SYSTEM"] },
+        EXPIRE: {
+          to: "ESCALATED",
+          allowedActors: ["SYSTEM"],
+          guard: { op: "asof_compare", target: "case:due_at", cmp: "ge", offsetMs: 1000 },
+          onGuardFail: "OPEN",
+        },
+        CHECK: {
+          to: "READY",
+          allowedActors: ["SYSTEM"],
+          guard: {
+            op: "all_of",
+            guards: [
+              { op: "fact_compare", target: "order:quantity", cmp: "le", value: 500 },
+              { op: "state_age", cmp: "le", ms: 10000 },
+            ],
+          },
+          onGuardFail: "ESCALATED",
+        },
+      },
+    },
+    ESCALATED: { id: "ESCALATED", type: "t", tier: "T2", transitions: { RESOLVE: { to: "READY", allowedActors: ["OPERATOR"] } } },
+    READY: { id: "READY", type: "t", tier: "T1", terminal: true, onEnter: [{ kind: "EMIT_READY" }] },
+  },
+};
+
 /** A host policy document, as `mowa.policy` names it; its content is the host's. */
-export const corpusPolicy = { name: "corpus-policy", systems: ["intake-feed"], timers: { "submit-check": { state: "INTAKE" } } };
+export const corpusPolicy = {
+  name: "corpus-policy",
+  systems: ["intake-feed"],
+  timers: { "submit-check": { state: "INTAKE" }, remind: { state: "OPEN" }, expire: { state: "OPEN" } },
+  auto: { check: { state: "OPEN" } },
+};
 
 /** Records the scenario with `wasmPkg` (startJson, advanceJson, ...) and returns the bundle. */
 export async function recordScenario(wasmPkg) {
@@ -106,7 +158,21 @@ export async function recordScenario(wasmPkg) {
     },
   });
 
-  return host.exportVerificationBundle(["corpus-a", "corpus-b"], { [policy]: corpusPolicy });
+  const sessions = ["corpus-a", "corpus-b"];
+  if (wasmPkg.recordFormat() !== "mowa.record/1-draft.1") {
+    // Case C (draft.2): reminders loop on OPEN, an expiry check that is not yet due loops
+    // back too, and the final check still measures from when the case opened.
+    const timed = (await host.installFlow(corpusTimedFlow)).flowHash;
+    const sys = (trigger, asOf, extra = {}) => ({ asOf, contextRefs: { "mowa.policy": policy, "mowa.trigger": trigger, ...extra } });
+    const timedFacts = { facts: { "case:due_at": 6_000, "order:quantity": 400 } };
+    const timedRef = { "mowa.facts": `file:${sha256Hex(timedFacts)}` };
+    await host.startSession({ sessionId: "corpus-c", event: ev("corpus-c", 0, "CASE_STARTED", 1_000, system("system:intake-feed")), flowHash: timed, ctx: sys("system:intake-feed", 1_000) });
+    await host.advanceSession({ sessionId: "corpus-c", event: ev("corpus-c", 1, "REMIND", 3_000, system("timer:remind")), ctx: sys("timer:remind", 3_000) });
+    await host.advanceSession({ sessionId: "corpus-c", event: ev("corpus-c", 2, "EXPIRE", 5_000, system("timer:expire")), facts: timedFacts, ctx: sys("timer:expire", 5_000, timedRef) });
+    await host.advanceSession({ sessionId: "corpus-c", event: ev("corpus-c", 3, "CHECK", 9_000, system("auto:check")), facts: timedFacts, ctx: sys("auto:check", 9_000, timedRef) });
+    sessions.push("corpus-c");
+  }
+  return host.exportVerificationBundle(sessions, { [policy]: corpusPolicy });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

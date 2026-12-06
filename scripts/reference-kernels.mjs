@@ -47,10 +47,18 @@ function packageDir(pin, from, scratch) {
   return join(scratch, "package");
 }
 
-function prepare(pin, from) {
-  const dir = referenceDir(pin);
+/**
+ * Fetch the published WASM of `pin` (`{format, release, package, wasmSha256}`) into
+ * `dir`, unless it is there already, and check it: the SHA-256, the record format and the
+ * release it reports. `dir` gets the binary and its glue: `mowa_wasm.js` (Node,
+ * CommonJS), `mowa_wasm.web.js` and `mowa_wasm.web.d.ts` (browsers). Also used by the
+ * packages that ship older kernels (packages/kernel, packages/verify).
+ */
+export function prepareRelease(pin, dir, from = null) {
   const wasm = join(dir, "mowa_wasm_bg.wasm");
-  if (!existsSync(wasm) || sha256(wasm) !== pin.wasmSha256) {
+  const glue = ["mowa_wasm.js", "mowa_wasm.web.js", "mowa_wasm.web.d.ts"];
+  const ready = existsSync(wasm) && sha256(wasm) === pin.wasmSha256 && glue.every((f) => existsSync(join(dir, f)));
+  if (!ready) {
     const scratch = mkdtempSync(join(tmpdir(), "mowa-reference-"));
     try {
       const pkg = packageDir(pin, from, scratch);
@@ -60,6 +68,8 @@ function prepare(pin, from) {
       copyFileSync(join(pkg, "wasm/mowa_wasm_bg.wasm"), wasm);
       // The Node glue, named as in pkg/ so MOWA_WASM_PKG can point at this directory.
       copyFileSync(join(pkg, "wasm/mowa_wasm.node.cjs"), join(dir, "mowa_wasm.js"));
+      copyFileSync(join(pkg, "wasm/mowa_wasm.web.js"), join(dir, "mowa_wasm.web.js"));
+      copyFileSync(join(pkg, "wasm/mowa_wasm.web.d.ts"), join(dir, "mowa_wasm.web.d.ts"));
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -68,6 +78,10 @@ function prepare(pin, from) {
   if (kernel.recordFormat() !== pin.format) fail(`${dir}: records ${kernel.recordFormat()}, pinned as ${pin.format}.`);
   if (kernel.kernelVersion() !== pin.release) fail(`${dir}: reports ${kernel.kernelVersion()}, pinned as ${pin.release}.`);
   return dir;
+}
+
+function prepare(pin, from) {
+  return prepareRelease(pin, referenceDir(pin), from);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

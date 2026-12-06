@@ -55,8 +55,8 @@ export interface MowaBrowserHostOptions {
   olderKernels?: WasmKernelBridge[];
   /**
    * Refuse a SYSTEM step without `mowa.policy` and `mowa.trigger` in its context
-   * references (docs/context-refs.md, section 6; since 0.13.1). Off by default in 0.13;
-   * planned to be on by default in 0.14.
+   * references (docs/context-refs.md, section 6; since 0.13.1). On by default since
+   * 0.14; pass `false` to opt out.
    */
   requireSystemReferences?: boolean;
 }
@@ -81,7 +81,7 @@ export class MowaBrowserHost {
     this.storage = options.storage ?? new MemoryStorage();
     this.lock = options.lock ?? new MemorySessionLock();
     this.outbox = options.outboxDispatcher ?? new OutboxDispatcher(this.storage);
-    this.requireSystemReferences = options.requireSystemReferences ?? false;
+    this.requireSystemReferences = options.requireSystemReferences ?? true;
     for (const k of [kernel, ...(options.olderKernels ?? [])]) {
       const format = k.getRecordFormat();
       if (format === null) {

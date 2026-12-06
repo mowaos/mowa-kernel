@@ -77,7 +77,7 @@ export function runKernelScenarios(kernel, now, opts = DEFAULTS) {
 export async function runHostScenario(hostLib, kernel, now, opts = DEFAULTS) {
   const { MowaBrowserHost, WasmKernelBridge, MemoryStorage } = hostLib;
   const { chainFlow, event, CTX, FACTS } = await import("./fixtures.mjs");
-  const host = new MowaBrowserHost(new WasmKernelBridge(kernel), { storage: new MemoryStorage() });
+  const host = new MowaBrowserHost(new WasmKernelBridge(kernel), { storage: new MemoryStorage(), requireSystemReferences: false });
   const { flowHash } = await host.installFlow(chainFlow(3));
   let n = 0;
   const setup = async () => {

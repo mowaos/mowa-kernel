@@ -184,7 +184,7 @@ async function indexedDbAnchors() {
 
   // 2. Open it with the current code (v4), and run a case.
   const storage = new host.IndexedDbStorage(name);
-  const h = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage });
+  const h = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage, requireSystemReferences: false });
   const flow = {
     id: "IDB_FLOW", version: "1", status: "ACTIVE", startNode: "OPEN", startActors: ["SYSTEM"], effectiveFrom: 0, declaredFacts: {},
     nodes: {
@@ -237,7 +237,7 @@ async function indexedDbDecisions() {
   const storage = new host.IndexedDbStorage(name);
   const outbox = new host.OutboxDispatcher(storage);
   outbox.registerHandler("SEND", async () => "AWAIT_CONFIRMATION");
-  const h = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage, outboxDispatcher: outbox });
+  const h = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage, outboxDispatcher: outbox, requireSystemReferences: false });
   const flow = {
     id: "IDB_CAS", version: "1", status: "ACTIVE", startNode: "OPEN", startActors: ["SYSTEM"], effectiveFrom: 0, declaredFacts: {},
     nodes: {
@@ -269,7 +269,7 @@ async function indexedDbDecisions() {
 
   const swapped = { ...flow, startActors: ["SYSTEM", "AI"] };
   await storage.saveFlow(flowHash, swapped);
-  const fresh = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage });
+  const fresh = new host.MowaBrowserHost(new host.WasmKernelBridge(kernel), { storage, requireSystemReferences: false });
   let refused = false;
   try {
     await fresh.startSession({ sessionId: "S_SWAP", event: ev("e2", "INIT", 3), flowHash, ctx: { asOf: 3 } });

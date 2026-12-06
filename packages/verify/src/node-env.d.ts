@@ -11,13 +11,14 @@ declare const Buffer: {
 
 declare module "node:crypto" {
   export function createHash(algorithm: string): {
-    update(data: string, encoding?: string): { digest(encoding: "hex"): string };
+    update(data: string | Uint8Array, encoding?: string): { digest(encoding: "hex"): string };
   };
 }
 
 declare module "node:fs" {
   export function existsSync(path: string): boolean;
   export function readFileSync(path: string | number, encoding: "utf8"): string;
+  export function readFileSync(path: string): Uint8Array;
 }
 
 declare module "node:module" {

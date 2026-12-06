@@ -67,6 +67,8 @@ describe("corpus: every release within a format decides as the reference kernel"
   }
 
   it("this build records the scenario exactly as the reference kernel does, apart from kernelVersion", async (t) => {
+    // A new format has no reference until its first release is published and pinned.
+    if (!pins.some((p) => p.format === current.recordFormat())) return t.skip(`${current.recordFormat()} has no published reference kernel yet`);
     const ref = reference(current.recordFormat());
     if (!ref) return t.skip("reference kernel not prepared");
     const mine = await recordScenario(current);

@@ -114,7 +114,7 @@ const POLICY_HASH = sha256Hex(POLICY);
 
 /** A start and one SYSTEM step; `checkRefs(prevResultHash)` gives the second step's refs. */
 async function bundleWith(checkRefs, contextData = { [POLICY_HASH]: POLICY }) {
-  const host = new MowaBrowserHost(new WasmKernelBridge(wasmPkg), { storage: new MemoryStorage() });
+  const host = new MowaBrowserHost(new WasmKernelBridge(wasmPkg), { storage: new MemoryStorage(), requireSystemReferences: false }); // builds SYSTEM steps without references on purpose
   const { flowHash } = await host.installFlow(FLOW);
   const ev = (type, n) => ({ id: `E${n}`, type, source: "t", caseId: "C1", timestamp: n, idempotencyKey: `k${n}`, actor: { type: "SYSTEM", id: "sys" }, payload: {} });
   const start = await host.startSession({

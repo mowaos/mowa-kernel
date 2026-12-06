@@ -83,7 +83,7 @@ function flow() {
  */
 async function bundleOf(signers) {
   const storage = new MemoryStorage();
-  const host = new MowaBrowserHost(new WasmKernelBridge(wasmPkg), { storage, outboxDispatcher: new OutboxDispatcher(storage) });
+  const host = new MowaBrowserHost(new WasmKernelBridge(wasmPkg), { storage, outboxDispatcher: new OutboxDispatcher(storage), requireSystemReferences: false });
   const { flowHash } = await host.installFlow(flow());
   const ev = (id, type, ts, actor) => ({ id, type, source: "test", caseId: "C", timestamp: ts, idempotencyKey: id, actor, payload: {} });
   await host.startSession({ sessionId: "S", event: ev("e0", "INIT", 1, { type: "AI", id: "ai:agent" }), flowHash, ctx: { asOf: 1 } });

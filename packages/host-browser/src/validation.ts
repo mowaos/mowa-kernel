@@ -15,6 +15,7 @@ import type {
   CanonicalEvent,
   DecisionContext,
   DecisionFacts,
+  FactValue,
   FlowDefinition,
 } from "./types.js";
 
@@ -125,10 +126,12 @@ export function validateDecisionFacts(raw: unknown): DecisionFacts {
   assertObject(factsObj, "facts.facts");
   for (const [k, v] of Object.entries(factsObj)) {
     assertString(k, `facts.facts.${k}`);
-    assertString(v, `facts.facts.${k}`);
+    // A status, or (since 0.14) an integer fact: a JSON integer, never a numeric string.
+    if (typeof v === "number") assertInteger(v, `facts.facts.${k}`);
+    else assertString(v, `facts.facts.${k}`);
   }
 
-  return { facts: factsObj as Record<string, string> };
+  return { facts: factsObj as Record<string, FactValue> };
 }
 
 export function validateFlowDefinition(raw: unknown): FlowDefinition {

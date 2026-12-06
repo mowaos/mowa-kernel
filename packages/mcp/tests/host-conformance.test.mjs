@@ -71,7 +71,7 @@ describe("SqliteStorage only", () => {
 
   it("a commit that fails part-way through rolls back every write", async () => {
     const storage = makeStorage();
-    const host = new lib.MowaBrowserHost(kernel, { storage });
+    const host = new lib.MowaBrowserHost(kernel, { storage, requireSystemReferences: false });
     const { flowHash } = await host.installFlow(flow);
     const start = await host.startSession({ sessionId: "S_ROLLBACK", event: ev("E0", "INIT", 1), flowHash, ctx: ctx(1) });
 
@@ -97,14 +97,14 @@ describe("SqliteStorage only", () => {
   it("a closed database reopens with its cases, carries on, and exports a bundle that replays", async () => {
     const file = join(dir, "reopen.db");
     const first = makeStorage(file);
-    const host1 = new lib.MowaBrowserHost(kernel, { storage: first });
+    const host1 = new lib.MowaBrowserHost(kernel, { storage: first, requireSystemReferences: false });
     const { flowHash } = await host1.installFlow(flow);
     await host1.startSession({ sessionId: "S_REOPEN", event: ev("E0", "INIT", 1), flowHash, ctx: ctx(1) });
     const step1 = await host1.advanceSession({ sessionId: "S_REOPEN", event: ev("E1", "NEXT", 2), ctx: ctx(2) });
     dbs.get(first).close();
 
     const second = makeStorage(file);
-    const host2 = new lib.MowaBrowserHost(kernel, { storage: second });
+    const host2 = new lib.MowaBrowserHost(kernel, { storage: second, requireSystemReferences: false });
     const reopened = await second.getSession("S_REOPEN");
     assert.deepEqual(reopened, step1.newSession, "session survives the reopen");
     // A repeated request after the reopen still returns the stored commit.

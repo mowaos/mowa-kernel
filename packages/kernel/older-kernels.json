@@ -1,0 +1,12 @@
+{
+  "description": "Kernels of older record formats that this package ships next to its own, so a host that upgrades keeps advancing the sessions it already holds (host-contract.md, section 6.2). One per format: the latest release that writes it, checked against the SHA-256 of its published WASM. `dir` is its folder under wasm/. src/older.ts holds the same list for run time; the package test checks that they agree.",
+  "kernels": [
+    {
+      "format": "mowa.record/1-draft.1",
+      "release": "0.13.1",
+      "package": "@mowaos/kernel",
+      "wasmSha256": "dfff8d8bbd23484f7db6bf2d889937af54475380936a0284e03059de31af046c",
+      "dir": "draft.1"
+    }
+  ]
+}

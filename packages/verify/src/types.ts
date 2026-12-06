@@ -77,7 +77,8 @@ export interface VerifyOptions extends AnchorOptions, PersonOptions, ReferenceOp
   /**
    * Reference kernels of other record formats (hashing-spec.md, section 9.2), each the
    * WASM of the first release that writes its format. Steps are replayed with the kernel
-   * of their own format; `wasm` covers its own.
+   * of their own format; `wasm` covers its own. In Node, defaults to the reference
+   * kernels this package ships (since 0.14); in browsers, pass them.
    */
   referenceKernels?: WasmBindings[];
 }

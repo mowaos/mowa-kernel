@@ -126,8 +126,11 @@ async function runtime() {
     emit.call(process, w, ...rest);
   };
   const { DatabaseSync } = await import("node:sqlite");
-  const { loadKernel } = await import("@mowaos/kernel");
-  return { DatabaseSync, kernel: await loadKernel() };
+  // One kernel per record format, newest first: cases already in the database finish
+  // on the format they started under (host-contract.md, section 6.2).
+  const { loadKernels } = await import("@mowaos/kernel");
+  const [kernel, ...olderKernels] = await loadKernels();
+  return { DatabaseSync, kernel, olderKernels };
 }
 
 /** The files the last openHost used, for serve's warnings. */
@@ -148,7 +151,7 @@ async function peopleKeys(values: string[], verify: typeof import("@mowaos/verif
 }
 
 async function openHost(flags: Record<string, string>, withFlow: boolean): Promise<AgentHost> {
-  const { DatabaseSync, kernel } = await runtime();
+  const { DatabaseSync, kernel, olderKernels } = await runtime();
   if (typeof process.umask === "function") process.umask(0o077);
   const dbPath = resolve(flags.db ?? join(homedir(), ".mowa", "mcp.db"));
   const defaultFacts = join(homedir(), ".mowa", "facts.json");
@@ -223,7 +226,7 @@ async function openHost(flags: Record<string, string>, withFlow: boolean): Promi
   opened.facts = factsPath;
   opened.people = peoplePath;
   try {
-    return await AgentHost.open({ db, kernel, flow, factsPath, people });
+    return await AgentHost.open({ db, kernel, olderKernels, flow, factsPath, people });
   } catch (err) {
     fail((err as Error).message);
   }

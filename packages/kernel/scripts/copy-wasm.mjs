@@ -4,6 +4,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { prepareRelease } from "../../../scripts/reference-kernels.mjs";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(here, "..");
 const repo = resolve(pkgRoot, "..", "..");
@@ -38,4 +40,21 @@ const copies = [
 ];
 for (const [src, name] of copies) {
   copyFileSync(src, resolve(dest, name));
+}
+
+// Kernels of older record formats (older-kernels.json), fetched from their published
+// package and checked against the pinned SHA-256 by prepareRelease.
+const older = JSON.parse(readFileSync(resolve(pkgRoot, "older-kernels.json"), "utf8")).kernels;
+for (const pin of older) {
+  const prepared = prepareRelease(pin, resolve(repo, "target", "kernels", pin.release));
+  const into = resolve(dest, pin.dir);
+  mkdirSync(into, { recursive: true });
+  for (const [src, name] of [
+    ["mowa_wasm_bg.wasm", "mowa_wasm_bg.wasm"],
+    ["mowa_wasm.js", "mowa_wasm.node.cjs"],
+    ["mowa_wasm.web.js", "mowa_wasm.web.js"],
+    ["mowa_wasm.web.d.ts", "mowa_wasm.web.d.ts"],
+  ]) {
+    copyFileSync(resolve(prepared, src), resolve(into, name));
+  }
 }

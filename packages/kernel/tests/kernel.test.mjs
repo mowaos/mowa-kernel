@@ -9,7 +9,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(here, "..");
 const repo = resolve(pkgRoot, "..", "..");
 const wasmFile = resolve(pkgRoot, "wasm", "mowa_wasm_bg.wasm");
-const vectors = JSON.parse(readFileSync(resolve(repo, "docs/vectors/basic-approval.json"), "utf8"));
+const defaultVectors = JSON.parse(readFileSync(resolve(repo, "docs/vectors/basic-approval.json"), "utf8"));
+const vectors = defaultVectors;
 const rootVersion = JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8")).version;
 
 // Run the published example (docs/vectors/basic-approval.json) on a kernel and
@@ -17,7 +18,9 @@ const rootVersion = JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8
 // Commits match the vector exactly, apart from kernelVersion, which is outside every hash.
 const withoutVersion = ({ kernelVersion: _, ...rest }) => rest;
 
-function runVectors(kernel) {
+const draft1Vectors = JSON.parse(readFileSync(resolve(repo, "docs/vectors/draft.1/basic-approval.json"), "utf8"));
+
+function runVectors(kernel, vectors = defaultVectors) {
   assert.equal(kernel.recordFormat(), vectors.format);
   const { flow, start, advance } = vectors.inputs;
   const loaded = JSON.parse(kernel.loadFlowJson(JSON.stringify(flow)));
@@ -91,5 +94,74 @@ describe("@mowaos/kernel", () => {
     assert.deepEqual(report.errors, []);
     assert.equal(report.ok, true);
     assert.equal(report.totalStepsVerified, 2);
+  });
+
+  it("6. ships each older format's kernel as pinned, and older-kernels.json agrees with the code", async () => {
+    const { OLDER_KERNELS } = await import("../dist/node.js");
+    const pins = JSON.parse(readFileSync(resolve(pkgRoot, "older-kernels.json"), "utf8")).kernels;
+    assert.deepEqual(
+      OLDER_KERNELS.map(({ format, release, wasmSha256, dir }) => ({ format, release, wasmSha256, dir })),
+      pins.map(({ format, release, wasmSha256, dir }) => ({ format, release, wasmSha256, dir }))
+    );
+    for (const pin of pins) {
+      const bytes = readFileSync(resolve(pkgRoot, "wasm", pin.dir, "mowa_wasm_bg.wasm"));
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), pin.wasmSha256, pin.format);
+    }
+  });
+
+  it("7. Node loadKernels returns one kernel per format, newest first, each deciding as its vectors", async () => {
+    const { loadKernel, loadKernels } = await import("../dist/node.js");
+    const kernels = await loadKernels();
+    assert.deepEqual(kernels.map((k) => k.recordFormat()), ["mowa.record/1-draft.2", "mowa.record/1-draft.1"]);
+    assert.equal(kernels[0], await loadKernel(), "the newest is loadKernel's kernel");
+    assert.equal(kernels[1].kernelVersion(), "0.13.1");
+    runVectors(kernels[0]);
+    runVectors(kernels[1], draft1Vectors);
+  });
+
+  it("8. browser loadKernels does the same (bytes passed in)", async () => {
+    const { loadKernels } = await import("../dist/browser.js");
+    const kernels = await loadKernels({
+      wasm: readFileSync(wasmFile),
+      olderWasm: { "mowa.record/1-draft.1": readFileSync(resolve(pkgRoot, "wasm", "draft.1", "mowa_wasm_bg.wasm")) },
+    });
+    assert.deepEqual(kernels.map((k) => k.recordFormat()), ["mowa.record/1-draft.2", "mowa.record/1-draft.1"]);
+    runVectors(kernels[0]);
+    runVectors(kernels[1], draft1Vectors);
+  });
+
+  it("9. a case started on draft.1 finishes after the upgrade on the draft.1 kernel, and its bundle verifies", async () => {
+    const { loadKernels } = await import("../dist/node.js");
+    const [current, draft1] = await loadKernels();
+    const { MowaBrowserHost, WasmKernelBridge, MemoryStorage } = await import("../../host-browser/dist/index.js");
+    const { verifyBundle } = await import("../../verify/dist/index.js");
+    const { flow, start, advance } = draft1Vectors.inputs;
+    const storage = new MemoryStorage();
+    const id1 = draft1Vectors.outputs.start.newSession.id;
+
+    // Before the upgrade: a host on the draft.1 kernel starts the case.
+    const before = new MowaBrowserHost(new WasmKernelBridge(draft1), { storage });
+    const { flowHash } = await before.installFlow(flow);
+    await before.startSession({ sessionId: id1, event: start.event, flowHash, ctx: start.ctx });
+
+    // After: the same storage, the draft.2 kernel first and the draft.1 kernel next to it.
+    const after = new MowaBrowserHost(new WasmKernelBridge(current), {
+      storage,
+      olderKernels: [new WasmKernelBridge(draft1)],
+    });
+    await after.advanceSession({ sessionId: id1, event: advance.event, facts: advance.facts, ctx: advance.ctx });
+    // A new case starts on draft.2.
+    await after.startSession({ sessionId: "S_NEW", event: { ...start.event, id: "e-new", caseId: "case-new", idempotencyKey: "k-new" }, flowHash, ctx: start.ctx });
+
+    const bundle = await after.exportVerificationBundle([id1, "S_NEW"]);
+    const formats = bundle.sessions.map((s) => s.steps.map((st) => st.commit.audit.format));
+    assert.deepEqual(formats, [["mowa.record/1-draft.1", "mowa.record/1-draft.1"], ["mowa.record/1-draft.2"]]);
+    assert.deepEqual(withoutVersion(bundle.sessions[0].steps[1].commit), draft1Vectors.outputs.advance, "decided as the draft.1 vector");
+
+    // @mowaos/verify replays each step on the reference kernel of its format.
+    const report = await verifyBundle(bundle);
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.recordFormats, ["mowa.record/1-draft.1", "mowa.record/1-draft.2"]);
   });
 });
