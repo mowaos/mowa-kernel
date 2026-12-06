@@ -14,8 +14,13 @@ if [ "$version" = "$other" ]; then
   exit 1
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# A fixed place under target/: test binaries embed their source path (CARGO_MANIFEST_DIR),
+# so a cached build must find its copy where it was made. Its own target directory keeps
+# the two builds apart.
+base="$PWD/target/version-independence"
+work="$base/src"
+rm -rf "$work"
+mkdir -p "$work"
 # The tracked and untracked source, as it stands (not target/ or node_modules/).
 git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf - | tar -xf - -C "$work"
 
@@ -24,7 +29,6 @@ sed -i "s/^version = \"$version\"/version = \"$other\"/; s/version = \"=$version
 grep -q "^version = \"$other\"" Cargo.toml || { echo "Could not set the version to $other." >&2; exit 1; }
 cargo update --workspace --offline --quiet
 
-# Kept between runs, apart from the normal target/, so the two builds never mix.
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR_OTHER:-$OLDPWD/target/version-independence}"
+export CARGO_TARGET_DIR="$base/target"
 cargo test -p mowa-core -p mowa-flow -p mowa-wasm --locked --offline --quiet
 echo "Version independence: the vectors hold under kernel $other as under $version."
