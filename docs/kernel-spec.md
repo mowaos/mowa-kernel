@@ -6,8 +6,8 @@ effects to carry out) or an **error**. It reads no clock, performs no I/O, keeps
 state between calls and never stores anything. Identical inputs always give
 byte-identical output.
 
-This document defines that behaviour for record format `mowa.record/1-draft.1`
-(kernel 0.13), precisely enough to write a second implementation. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+This document defines that behaviour for record format `mowa.record/1-draft.2`
+(kernel 0.14), precisely enough to write a second implementation. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 - Flow format: [flow-spec.md](flow-spec.md).
 - Hashes and identifiers: [hashing-spec.md](hashing-spec.md).
@@ -69,9 +69,16 @@ decision records which external data versions applied.
 
 ### 2.3 Facts
 
-`{"facts": {name: status, …}}`, default `{"facts": {}}`. Facts are categorical statuses
-computed by the host, e.g. `"check:screening": "PASS"`. Only facts declared by the flow
-are used (section 4, steps 6–7).
+`{"facts": {name: value, …}}`, default `{"facts": {}}`. Facts are computed by the host.
+A value is a string (a status, e.g. `"check:screening": "PASS"`) or, since 0.14, a JSON
+integer (e.g. `"case:due_at": 1767225600000`). Any other JSON value (a number with a
+fraction or exponent, a boolean, `null`, an array or an object) is `BAD_REQUEST`, and so
+is an integer outside the signed 64-bit range. Only facts declared by the flow are used
+(section 4, steps 6–7), and each must have the kind the flow declares for it
+(flow-spec.md, section 2.1).
+
+A host MUST keep integer facts as integers: `"42"` is a string, and for an integer fact
+it is refused with `INVALID_FACT_VALUE`, never converted.
 
 ### 2.4 Session
 
@@ -79,10 +86,17 @@ A session is the state of one case in one flow. The kernel creates it in `start`
 returns a new version from every `advance`, and the host stores it and passes it back
 unchanged.
 
+`stateEnteredAt` is what `state_age` measures from (flow-spec.md, section 5.1). It
+differs from `updatedAt` on purpose: a self-loop, such as a reminder that returns to the
+same state, updates `updatedAt` but must not reset the time spent in the state. A
+session of format draft.1 has no `stateEnteredAt`; it is read as absent and refused at
+step 0 of `advance` like any session of another format. A draft.2 session without it is
+`BAD_REQUEST`.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | Session id, chosen by the host |
-| `format` | string | The record format the session was started under (hashing-spec.md, section 9), e.g. `mowa.record/1-draft.1`. Never changes |
+| `format` | string | The record format the session was started under (hashing-spec.md, section 9), e.g. `mowa.record/1-draft.2`. Never changes |
 | `caseId` | string | The case, copied from the start event |
 | `workflowId`, `workflowVersion` | string | The flow's `id` and `version` |
 | `flowHash` | string | The flow hash the session is pinned to |
@@ -91,6 +105,7 @@ unchanged.
 | `version` | integer | 0 after `start`, +1 per `advance` |
 | `createdAt` | integer | `asOf` of the `start` |
 | `updatedAt` | integer | `asOf` of the latest step |
+| `stateEnteredAt` | integer | `asOf` of the step that moved the session into its current `state` (since 0.14, format draft.2). A step that stays in the same state leaves it unchanged |
 | `lastResultHash` | string or null | `resultHash` of the commit that produced this version |
 
 ## 3. Start
@@ -108,7 +123,8 @@ Then it builds the commit:
 - **Session:** `id` = `sessionId`; `format` = the kernel's record format;
   `caseId` = `event.caseId`; `workflowId`,
   `workflowVersion` and `flowHash` from the flow; `state` = `startNode`;
-  `variables` = `{}`; `version` = 0; `createdAt` = `updatedAt` = `ctx.asOf`.
+  `variables` = `{}`; `version` = 0; `createdAt` = `updatedAt` = `stateEnteredAt` =
+  `ctx.asOf`.
 - **Facts:** none. The facts hash is computed over `{"facts": {}}`.
 - **Effects:** the start node's `onEnter` list.
 - **Audit:** `fromVersion`, `fromState`, `resolvedKey` and `prevResultHash` are `null`;
@@ -135,8 +151,15 @@ must report the same error for the same inputs.
 3. `session.flowHash` = the flow's hash, else `FLOW_HASH_MISMATCH`.
 4. `event.caseId` = `session.caseId`, else `CASE_MISMATCH`.
 5. `ctx.asOf ≥ session.updatedAt`, else `TIME_REGRESSED`. Equal times are allowed.
-6. For each supplied fact, in name order, that the flow declares: its status is one of
-   the declared statuses, else `INVALID_FACT_STATUS`. Undeclared facts are not checked.
+6. For each supplied fact, in name order, that the flow declares:
+   - a status fact's value is a string and one of the declared statuses, else
+     `INVALID_FACT_VALUE` with reason `not_string` if it is an integer, and
+     `INVALID_FACT_STATUS` if it is a string not in the list;
+   - an integer fact's value is an integer, else `INVALID_FACT_VALUE` with reason
+     `not_integer`, and from the declared `min` to `max` inclusive, else
+     `INVALID_FACT_VALUE` with reason `out_of_range`.
+
+   Undeclared facts are not checked, whatever their value.
 7. Undeclared facts are removed. Everything that follows, including the facts hash,
    uses only the declared facts. (Hosts may therefore pass one shared pool of facts to
    several flows.)
@@ -152,11 +175,17 @@ must report the same error for the same inputs.
       `guardFailed` is `true`;
     - the guard is false and there is no `onGuardFail`: `GUARD_NOT_SATISFIED`.
 
+    Evaluating a comparison can fail with `GUARD_OVERFLOW` (section 5.2); that error
+    is returned in place of a target.
+
 Then it builds the commit:
 
 - **Session:** a copy of the input session with `state` = the target, `version` =
   `session.version + 1` (`VERSION_OVERFLOW` if that does not fit in an unsigned 64-bit
-  integer), and `updatedAt` = `ctx.asOf`. All other fields are unchanged.
+  integer), and `updatedAt` = `ctx.asOf`. `stateEnteredAt` = `ctx.asOf` if the target
+  differs from `session.state`, and is unchanged if it is the same state (a self-loop,
+  or an `onGuardFail` that routes back to the current state). All other fields are
+  unchanged.
 - **Effects:** the target node's `onEnter` list, in order. A fallback target emits its
   effects like any other.
 - **Audit:** `fromVersion` = `session.version`, `fromState` = `session.state`,
@@ -175,8 +204,10 @@ records `guardFailed: true`.
 Before evaluating, the kernel walks the guard depth-first, children in order:
 
 - `status_is`: the fact `target` must be present.
-- `none_with_status`: every **declared** fact whose name starts with `prefix` must be
-  present, checked in name order.
+- `none_with_status`: every **declared status** fact whose name starts with `prefix`
+  must be present, checked in name order. Integer facts with that prefix are skipped.
+- `fact_compare`, `asof_compare`: the fact `target` must be present.
+- `state_age`: reads no fact.
 - `all_of`, `any_of`, `not`: every child is checked, including children that would not
   change the result.
 
@@ -189,10 +220,27 @@ that a decision can never rest on missing information.
 | `op` | Value |
 | --- | --- |
 | `status_is` | `facts[target] = status` |
-| `none_with_status` | No declared fact with a name starting with `prefix` has status `status` |
+| `none_with_status` | No declared status fact with a name starting with `prefix` has status `status` (integer facts are skipped) |
+| `fact_compare` | `facts[target] cmp value` |
+| `asof_compare` | `ctx.asOf cmp (facts[target] + offsetMs)` |
+| `state_age` | `(ctx.asOf − session.stateEnteredAt) cmp ms` |
 | `all_of` | Every child is true (true when empty) |
 | `any_of` | Some child is true (false when empty) |
 | `not` | The child is false |
+
+`cmp` is `lt` (<), `le` (≤), `eq` (=), `ne` (≠), `ge` (≥) or `gt` (>), comparing
+signed 64-bit integers. The sum in `asof_compare` and the difference in `state_age` are
+computed in signed 64-bit arithmetic with a check: if the result does not fit, the step
+fails with `GUARD_OVERFLOW`. It never wraps or saturates.
+
+So that the same inputs give the same error, evaluation **does not short-circuit**: every
+node of the guard is evaluated, depth-first, children in order, and the first overflow
+in that order is reported, even in a branch that would not change the result. (This
+matches section 5.1, which also visits every branch.)
+
+`state_age` is never negative for a session the kernel produced: `stateEnteredAt ≤
+updatedAt ≤ ctx.asOf` (step 5). A `start` has no guard, so `state_age` never runs on
+one.
 
 Evaluation always terminates (depth ≤ 16) and has no side effects.
 
@@ -232,7 +280,7 @@ which is an error.
 | `newSession` | The session after the step (section 2.4), with `lastResultHash` set |
 | `expectedSessionVersion` | `null` from `start` (insert); the previous version from `advance` (compare-and-swap) |
 | `audit` | The audit record (below) |
-| `kernelVersion` | The version of the kernel that made the commit, e.g. `"0.13.0"`. Information only: outside every hash, since 0.13 (before, it was in the audit record) |
+| `kernelVersion` | The version of the kernel that made the commit, e.g. `"0.14.0"`. Information only: outside every hash, since 0.13 (before, it was in the audit record) |
 | `dedupKey` | Section 7 |
 | `outbox` | Effects to carry out: `[{id, kind, payload}]`, in `onEnter` order |
 
@@ -274,13 +322,15 @@ Errors are objects with a `code` and the details shown.
 | `FLOW_HASH_MISMATCH` | `session`, `flow` (hashes) | advance | Different flow content |
 | `CASE_MISMATCH` | `sessionCase`, `eventCase` | advance | Event for another case |
 | `TIME_REGRESSED` | `asOf`, `sessionUpdatedAt` | advance | Decision time earlier than the last step |
-| `INVALID_FACT_STATUS` | `fact`, `status` | advance | A declared fact has a status the flow does not allow |
+| `INVALID_FACT_STATUS` | `fact`, `status` | advance | A declared status fact has a status the flow does not allow |
+| `INVALID_FACT_VALUE` | `fact`, `reason` | advance | A declared fact's value has the wrong kind or is out of bounds. `reason` is `not_string`, `not_integer` or `out_of_range` (since 0.14) |
 | `UNKNOWN_STATE` | `state` | advance | The session's state is not in the flow |
 | `SESSION_TERMINAL` | `state` | advance | The session has ended |
 | `NO_TRANSITION` | `state`, `key` | advance | No transition for this event type here |
 | `UNAUTHORIZED` | `state`, `key`, `actor` | advance | Actor type not allowed on this transition |
 | `MISSING_REQUIRED_FACT` | `fact` | advance | A fact the guard needs was not supplied |
 | `GUARD_NOT_SATISFIED` | `state`, `key` | advance | Guard false and no `onGuardFail` |
+| `GUARD_OVERFLOW` | `op` | advance | A comparison's sum or difference does not fit in a signed 64-bit integer (since 0.14) |
 | `VERSION_OVERFLOW` | | advance | Session version cannot be incremented |
 | `SERIALIZATION` | `reason` | start, advance | A value could not be hashed. Not expected for inputs that were read successfully |
 

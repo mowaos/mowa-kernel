@@ -15,7 +15,7 @@
     "description": { "type": ["string", "null"] },
     "declaredFacts": {
       "type": "object",
-      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+      "additionalProperties": { "$ref": "#/$defs/factDeclaration" }
     },
     "nodes": { "type": "object", "additionalProperties": { "$ref": "#/$defs/node" } },
     "effectiveFrom": { "type": "integer" },
@@ -86,7 +86,45 @@
           "required": ["op", "prefix", "status"],
           "additionalProperties": false,
           "properties": { "op": { "const": "none_with_status" }, "prefix": { "type": "string" }, "status": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "target", "cmp", "value"],
+          "additionalProperties": false,
+          "properties": { "op": { "const": "fact_compare" }, "target": { "type": "string" }, "cmp": { "$ref": "#/$defs/cmp" }, "value": { "$ref": "#/$defs/safeInteger" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "target", "cmp"],
+          "additionalProperties": false,
+          "properties": { "op": { "const": "asof_compare" }, "target": { "type": "string" }, "cmp": { "$ref": "#/$defs/cmp" }, "offsetMs": { "$ref": "#/$defs/safeInteger" } }
+        },
+        {
+          "type": "object",
+          "required": ["op", "cmp", "ms"],
+          "additionalProperties": false,
+          "properties": { "op": { "const": "state_age" }, "cmp": { "$ref": "#/$defs/cmp" }, "ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 } }
         }
+      ]
+    },
+    "cmp": { "enum": ["lt", "le", "eq", "ne", "ge", "gt"] },
+    "safeInteger": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+    "factDeclaration": {
+      "description": "A status fact (array of allowed statuses) or an integer type object (flow-spec.md section 2.1). The schema accepts any object here: a malformed type object is reported by validation as BAD_FACT_TYPE, not as BAD_REQUEST.",
+      "oneOf": [
+        { "type": "array", "items": { "type": "string" } },
+        { "type": "object", "additionalProperties": { "$ref": "#/$defs/rawValue" } }
+      ]
+    },
+    "rawValue": {
+      "description": "Any JSON value whose numbers are signed 64-bit integers. Used inside an integer type object, so that a bound outside the safe range reaches validation (BAD_FACT_TYPE).",
+      "oneOf": [
+        { "type": "null" },
+        { "type": "boolean" },
+        { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 },
+        { "type": "string" },
+        { "type": "array", "items": { "$ref": "#/$defs/rawValue" } },
+        { "type": "object", "additionalProperties": { "$ref": "#/$defs/rawValue" } }
       ]
     },
     "value": {

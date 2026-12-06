@@ -4,6 +4,71 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.14.0 (unreleased)
+
+Draft: the specs are written first and reviewed before any code.
+
+**Time-based decisions are replayed, not asserted.** A flow can now say "at most two
+hours in this state" or "at or past the due date" itself, and the kernel computes it from
+values in the record: the step's `asOf`, the session's new `stateEnteredAt` and declared
+integer facts. Before, a host measured the time and supplied a status, which the record
+could only report as the host's claim.
+
+This is the **first new record format**: 0.14 writes `mowa.record/1-draft.2`. Sessions
+started under draft.1 finish on the draft.1 kernel, which ships in the same package.
+
+### Changes that need action
+
+- **Load both kernels.** A host with open draft.1 sessions MUST load one kernel per
+  format (`loadKernels()`), or those sessions stop with `UNSUPPORTED_FORMAT` until it
+  does ([host-contract.md](docs/host-contract.md), section 6.2).
+- **`requireSystemReferences` is on by default** in `@mowaos/host-browser`: a `SYSTEM`
+  step without `mowa.policy` and `mowa.trigger` is refused before the kernel runs. Opt
+  out with `requireSystemReferences: false`.
+- **Use the 0.14 verifier.** The 0.13 verifier does not read draft.2 bundles (an
+  `audit.format` error). The 0.14 verifier reads both formats.
+- **Integer facts are integers.** For a fact declared as an integer, the string `"42"` is
+  refused (`INVALID_FACT_VALUE`), never converted.
+
+### Record format `mowa.record/1-draft.2`
+
+- **`stateEnteredAt`** on the session ([kernel-spec.md](docs/kernel-spec.md), sections
+  2.4, 3 and 4): the `asOf` of the step that moved the session into its current state.
+  `start` sets it; `advance` sets it when the target differs from the current state, and
+  leaves it unchanged on a self-loop or an `onGuardFail` back to the same state. It is in
+  the session, so in `resultHash`.
+- **Integer facts** ([flow-spec.md](docs/flow-spec.md), section 2.1): a `declaredFacts`
+  entry is either an array of statuses, as before, or `{"type": "int", "min", "max"}`.
+  A supplied integer fact must be a JSON integer within its bounds (`INVALID_FACT_VALUE`
+  otherwise). A malformed type object is the validation error `BAD_FACT_TYPE`. Times are
+  integer facts in epoch milliseconds; there is no date type.
+- **Three comparison guards** ([flow-spec.md](docs/flow-spec.md), section 5.1), each one
+  comparison with `cmp` one of `lt`, `le`, `eq`, `ne`, `ge`, `gt`:
+  - `fact_compare`: an integer fact against a constant;
+  - `asof_compare`: `asOf` against an integer fact plus a constant `offsetMs`;
+  - `state_age`: `asOf − stateEnteredAt` against a constant.
+
+  Arithmetic is checked: a sum or difference outside signed 64-bit is `GUARD_OVERFLOW`,
+  never a wrap. Evaluation visits every branch, so the same inputs give the same error.
+  A guard that reads a fact of the wrong kind is the validation error
+  `FACT_KIND_MISMATCH`. `none_with_status` skips integer facts.
+- **Unchanged:** a flow that uses only status facts and the five existing ops has the
+  same flow hash, and status-only facts have the same facts hash, as under draft.1.
+  `resultHash` changes for every step, because the session and both records change.
+
+### Packages
+
+- `@mowaos/kernel`: ships the latest draft.1 kernel next to its own, each checked
+  against a pinned SHA-256. `loadKernels()` returns one kernel per format, newest first;
+  `loadKernel()` returns the newest, as before.
+- `@mowaos/verify`: ships the reference kernel of each format (0.13.0 for draft.1) and
+  replays every step on the reference kernel of its format.
+- `@mowaos/host-browser`: `requireSystemReferences` on by default.
+- `@mowaos/mcp`: runs both formats.
+
+Not in 0.14: moving a running case to a new format or flow version, and a schema for the
+policy document. Both are planned for 0.15.
+
 ## 0.13.1 (2026-12-06)
 
 A patch within record format `mowa.record/1-draft.1`: no hash and no decision changes,

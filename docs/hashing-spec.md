@@ -12,7 +12,8 @@ successful step of [`docs/vectors/kernel-conformance.json`](vectors/kernel-confo
 The flow format and the kernel's behaviour are specified in [flow-spec.md](flow-spec.md)
 and [kernel-spec.md](kernel-spec.md).
 
-Applies to record format `mowa.record/1-draft.1` (kernel 0.13). Any change to a formula
+Applies to record format `mowa.record/1-draft.2` (kernel 0.14). Where draft.1
+(kernel 0.13) differs, the difference is stated; section 9.1 lists them. Any change to a formula
 in this document is a new record format (section 9), never a change within one.
 
 ## 1. Notation
@@ -85,7 +86,12 @@ Each transition is `{to, allowedActors, guard, onGuardFail}`, with `guard` and
 to `{}`.
 
 A guard is a tagged object whose `op` is one of `all_of`, `any_of`, `not`,
-`status_is` or `none_with_status`, with its fields in camelCase.
+`status_is`, `none_with_status`, `fact_compare`, `asof_compare` or `state_age`, with its
+fields in camelCase. `asof_compare` is hashed with `offsetMs` present, `0` when absent.
+
+A `declaredFacts` entry is hashed as written: an array of statuses, or an integer type
+object `{type, min, max}` (flow-spec.md, section 2.1). A flow that declares only status
+facts and uses none of the three comparison ops hashes exactly as under draft.1.
 
 ### 4.2 Event hash
 
@@ -114,8 +120,11 @@ Before hashing, the kernel **drops every fact the flow does not declare**. Facts
 flow declares are checked against its allowed statuses.
 
 ```
-factsHash = H({facts: {<declared fact name>: <status>, ...}})
+factsHash = H({facts: {<declared fact name>: <value>, ...}})
 ```
+
+A value is the status string, or for an integer fact the JSON integer (section 2), never
+its decimal string. Facts that are all statuses hash exactly as under draft.1.
 
 For `start`, which takes no facts, this is `H({facts: {}})`.
 
@@ -153,7 +162,9 @@ The result hash seals the whole commit:
 resultHash = H([newSession', audit', outbox, expectedSessionVersion])
 ```
 
-- `newSession'` is the new session with `lastResultHash` set to `null`.
+- `newSession'` is the new session with `lastResultHash` set to `null`. Under draft.2
+  it includes `stateEnteredAt` (kernel-spec.md, section 2.4); under draft.1 the session
+  has no such field.
 - `audit'` is the audit record with `resultHash` set to `""` (empty string).
 - `expectedSessionVersion` is a JSON integer, or `null` for `start`.
 
@@ -198,8 +209,12 @@ the decision followed from its inputs.
 [`docs/vectors/basic-approval.json`](vectors/basic-approval.json) contains a complete
 example: a three-node flow, a `start`, and an `advance` that supplies one declared fact
 (`check:screening = PASS`) and one undeclared fact (`other:ignored`), which is dropped.
-Selected values from the `advance` commit. Every release that writes the format gives
-the same values:
+Selected values from the `advance` commit, as written by the draft.1 reference kernel.
+Every release that writes draft.1 gives the same values. Under draft.2 the session
+gains `stateEnteredAt` and both records name the new format, so `resultHash` and
+`prevResultHash` change; `flowHash`, `factsHash`, `decisionHash`, `transitionId`,
+`outbox[0].id` and `dedupKey` do not. The draft.2 values are added with the 0.14 kernel
+and its vectors.
 
 | Value | Result |
 | --- | --- |
@@ -236,8 +251,17 @@ any of them is a new format, never a change within one.
 | Format | Kernel releases | Status |
 | --- | --- | --- |
 | (none) | 0.5.0 to 0.12.0 | Before formats. The audit record held `kernelVersion`; replay needs that exact release |
-| `mowa.record/1-draft.1` | 0.13 | Draft. May be replaced before 1.0 |
+| `mowa.record/1-draft.1` | 0.13 | Draft, replaced by draft.2. Open sessions finish on the latest 0.13 release (section 9.3) |
+| `mowa.record/1-draft.2` | 0.14 | Draft. May be replaced before 1.0 |
 | `mowa.record/1` | 1.0 | Frozen at 1.0 |
+
+Draft.2 differs from draft.1 in three ways, and in nothing else:
+
+- the session has `stateEnteredAt` (kernel-spec.md, sections 2.4 and 4);
+- a declared fact may be an integer, and the facts hash then holds an integer
+  (section 4.4);
+- a guard may use `fact_compare`, `asof_compare` and `state_age`, which add the errors
+  `INVALID_FACT_VALUE` and `GUARD_OVERFLOW` (kernel-spec.md, section 9).
 
 Labels follow the `mowa.<thing>/<n>` style of the other typed structures
 (`mowa.verification-bundle/1`, `mowa.anchor-leaf/1`). A `-draft.<n>` suffix marks a

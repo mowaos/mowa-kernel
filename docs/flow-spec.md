@@ -5,8 +5,10 @@ that move a case between them (transitions), the conditions on those moves (guar
 and the actions to take on arrival (effects). The kernel runs flows; it never changes
 them.
 
-This document defines the flow format for kernel 0.13 (record format
-`mowa.record/1-draft.1`). The key words MUST, MUST NOT,
+This document defines the flow format for kernel 0.14 (record format
+`mowa.record/1-draft.2`). Draft.2 adds integer facts (section 2.1) and three comparison
+guards (section 5.1); a flow that uses neither is the same document, with the same hash,
+as under draft.1. The key words MUST, MUST NOT,
 SHOULD and MAY are used as in RFC 2119.
 
 - Shape: [`schemas/flow.schema.json`](schemas/flow.schema.json) (JSON Schema 2020-12).
@@ -53,9 +55,10 @@ A session of this flow starts in `submitted`. An `approve` event from a `REVIEWE
 moves it to `approved` if screening passed, and to `held` otherwise. Arriving in
 `approved` emits one `notify` effect for the host to carry out.
 
-The kernel decides only on **categorical facts**: named statuses such as
-`check:screening = PASS` that the host supplies with each event. Personal data, amounts
-and documents stay in the host; the flow only sees their status.
+The kernel decides on **facts** the host supplies with each event: named statuses such
+as `check:screening = PASS`, and, since 0.14, bounded integers such as a due date in
+epoch milliseconds (section 2.1). Personal data and documents stay in the host; the flow
+only sees what it declares.
 
 ## 2. Document
 
@@ -70,7 +73,7 @@ kernel reports them as `BAD_REQUEST`, not as a validation error.
 | `startNode` | string | yes | | yes | Key of the node every session starts in |
 | `startActors` | array of strings | yes | | yes | Actor types allowed to start a session (section 7) |
 | `description` | string or null | no | `null` | yes | Free text |
-| `declaredFacts` | object: fact name → array of strings | no | `{}` | yes | Facts the flow may read and their allowed statuses |
+| `declaredFacts` | object: fact name → array of strings, or integer type (section 2.1) | no | `{}` | yes | Facts the flow may read: their allowed statuses, or their integer bounds |
 | `nodes` | object: node key → node | yes | | yes | The states of the workflow (section 3) |
 | `effectiveFrom` | integer | yes | | **no** | Start of the window in which sessions may start (epoch ms) |
 | `effectiveTo` | integer or null | no | `null` | **no** | End of that window, exclusive; `null` = open-ended |
@@ -80,7 +83,8 @@ Rules that apply throughout:
 - **Defaults are applied before hashing.** A field left out and the same field written
   with its default value give the same flow and the same hash.
 - **Numbers are integers.** Every number anywhere in a flow MUST be an integer written
-  without a decimal point or exponent. Integers in effect payloads MUST be within
+  without a decimal point or exponent. Integers in effect payloads, integer fact
+  bounds and guard constants (`value`, `offsetMs`, `ms`) MUST be within
   ±(2^53 − 1), so JavaScript hosts can represent them exactly; larger ones are
   rejected. `effectiveFrom` and `effectiveTo` are signed 64-bit, but hosts SHOULD keep
   them in the same safe range.
@@ -108,6 +112,30 @@ Rules that apply throughout:
   tables in the kernel, and those change with Unicode versions. Words people read belong
   in labels, which hosts keep outside the flow.
 - **Object key order** in the document does not matter.
+
+### 2.1 Fact types
+
+Each entry of `declaredFacts` declares one fact, in one of two kinds:
+
+- **Status fact:** an array of the statuses it may have, as in every format so far:
+  `"check:screening": ["PASS", "HIT"]`. The host supplies a string.
+- **Integer fact** (since 0.14): an object `{"type": "int", "min": <integer>,
+  "max": <integer>}`. The host supplies a JSON integer from `min` to `max` inclusive:
+  `"case:due_at": {"type": "int", "min": 0, "max": 9007199254740991}`.
+
+An integer type object has exactly these three fields. `type` MUST be `"int"`; `min`
+and `max` are both required, are integers within ±(2^53 − 1), and `min ≤ max`. A type
+object that breaks any of these is `BAD_FACT_TYPE` (section 9), one problem per fact.
+For the kind rules below, any object is an integer declaration, malformed or not: a
+comparison guard that reads a malformed one adds no second error.
+
+Times are integer facts in epoch milliseconds, like `asOf`. There is no date type: the
+kernel has no calendar and no time zones. A deadline that depends on one (working days,
+local midnight) is computed by the host and supplied as an integer fact, with its
+source recorded in the audit (`mowa.fact.<name>`, context-refs.md).
+
+Status facts and integer facts are read by different guards (section 5): a guard that
+reads a fact of the other kind is `FACT_KIND_MISMATCH`.
 
 ## 3. Nodes
 
@@ -150,8 +178,9 @@ When the guard is false:
 
 ## 5. Guards
 
-A guard is a small, always-terminating expression over the facts. It has no loops,
-variables, arithmetic or access to anything except fact statuses.
+A guard is a small, always-terminating expression over the facts and, since 0.14, the
+step's time. It has no loops, variables or arithmetic between values, and reads nothing
+except the supplied facts, the event's `asOf` and the session's `stateEnteredAt`.
 
 | `op` | Fields | True when |
 | --- | --- | --- |
@@ -160,19 +189,74 @@ variables, arithmetic or access to anything except fact statuses.
 | `all_of` | `guards`: array of guards | Every child is true. `all_of` with no children is true |
 | `any_of` | `guards`: array of guards | At least one child is true. `any_of` with no children is false |
 | `not` | `guard`: guard | The child is false |
+| `fact_compare` | `target`: integer fact, `cmp`, `value`: integer | `facts[target] cmp value` (section 5.1) |
+| `asof_compare` | `target`: integer fact, `cmp`, `offsetMs`: integer, default `0` | `asOf cmp facts[target] + offsetMs` (section 5.1) |
+| `state_age` | `cmp`, `ms`: integer ≥ 0 | `asOf − stateEnteredAt cmp ms` (section 5.1) |
 
 - Fields other than those listed for each `op` MUST be rejected (`BAD_REQUEST`), as
   MUST an unknown `op`.
 - `prefix` is a plain string prefix. Fact names conventionally use `namespace:name`, but
   the prefix `doc` matches `doc:invoice` and also `docs:other`; write `doc:` to match
   one namespace.
-- **Depth.** A `status_is` or `none_with_status` has depth 1; `not`, `all_of` and
+- **Kinds.** `status_is` reads status facts only; `fact_compare` and `asof_compare`
+  read integer facts only (`FACT_KIND_MISMATCH` otherwise). `none_with_status` looks
+  only at status facts: an integer fact whose name starts with `prefix` is skipped,
+  because it has no status.
+- **Depth.** A `status_is`, `none_with_status`, `fact_compare`, `asof_compare` or
+  `state_age` has depth 1; `not`, `all_of` and
   `any_of` add 1 to the deepest child (an empty `all_of`/`any_of` has depth 1). The
   maximum depth is **16**.
 - **Every fact a guard reads must be supplied.** Before evaluating, the kernel checks
   that every fact the guard refers to is present, including facts in branches that would
   not affect the result (kernel-spec.md, section 5). A missing fact is an error, never
-  silently false.
+  silently false. `fact_compare` and `asof_compare` read their `target`; `state_age`
+  reads no fact.
+
+### 5.1 Comparison guards
+
+`cmp` is one of `lt` (<), `le` (≤), `eq` (=), `ne` (≠), `ge` (≥) and `gt` (>). An
+unknown `cmp` is `BAD_REQUEST`, like an unknown `op`, and so is a `value`, `offsetMs`
+or `ms` outside ±(2^53 − 1), or a negative `ms` (the schema checks these, as it checks
+integers in effect payloads). Each comparison op compares one
+value with one other; the only arithmetic is the fixed offset in `asof_compare` and the
+age in `state_age`, both in 64-bit signed integers:
+
+- **`fact_compare`** compares an integer fact with a constant: "quantity at most 500".
+- **`asof_compare`** compares the step's `asOf` with an integer fact plus a constant
+  `offsetMs`: "now is at or past the due date plus two days". The offset exists so
+  hosts do not compute shifted copies of date facts. If `facts[target] + offsetMs`
+  does not fit in 64-bit signed, the step fails with `GUARD_OVERFLOW`; it never wraps
+  or saturates. With facts and offsets inside ±(2^53 − 1) this cannot happen.
+- **`state_age`** compares how long the session has been in its current state,
+  `asOf − stateEnteredAt` (kernel-spec.md, section 2.4), with a constant `ms`: "at
+  most two hours in this state". The age is never negative, because `asOf` is never
+  earlier than the session's `updatedAt` (kernel-spec.md, section 4). The subtraction
+  is checked too: `GUARD_OVERFLOW` if it does not fit. A self-loop does not reset the
+  age; only moving to a different state does.
+
+Times are compared as given: the kernel does not round, has no calendar, and applies no
+time zone.
+
+Examples:
+
+```json
+{ "op": "state_age", "cmp": "le", "ms": 7200000 }
+```
+
+```json
+{ "op": "asof_compare", "target": "case:due_at", "cmp": "ge", "offsetMs": 172800000 }
+```
+
+```json
+{ "op": "all_of", "guards": [
+  { "op": "fact_compare", "target": "order:quantity", "cmp": "le", "value": 500 },
+  { "op": "status_is", "target": "check:screening", "status": "PASS" }
+] }
+```
+
+Not in the guard language, on purpose: arithmetic between facts, comparisons between two
+facts, reading event payloads, string ordering, calendars and time zones. Each would be a
+new record format, not a patch.
 
 ## 6. Effects
 
@@ -246,11 +330,13 @@ problem it finds, not just the first. Each problem has a `code` and the details 
 | `NO_ALLOWED_ACTORS` | `from`, `event` | `allowedActors` is empty |
 | `EMPTY_ALLOWED_ACTOR` | `from`, `event` | An entry in `allowedActors` is empty or whitespace |
 | `GUARD_TOO_DEEP` | `from`, `event` | The guard is deeper than 16 |
-| `UNDECLARED_FACT` | `from`, `event`, `fact` | A `status_is` reads a fact not in `declaredFacts` |
+| `UNDECLARED_FACT` | `from`, `event`, `fact` | A `status_is`, `fact_compare` or `asof_compare` reads a fact not in `declaredFacts` |
+| `FACT_KIND_MISMATCH` | `from`, `event`, `fact`, `op` | A guard reads a fact of the wrong kind: `status_is` an integer fact, or `fact_compare`/`asof_compare` a status fact (since 0.14) |
 | `INVALID_FACT_STATUS` | `from`, `event`, `fact`, `status` | A `status_is` tests a status the fact cannot have |
 | `UNDECLARED_FACT_PREFIX` | `from`, `event`, `prefix` | No declared fact starts with a `none_with_status` prefix |
 | `INVALID_FACT_STATUS_FOR_PREFIX` | `from`, `event`, `prefix`, `status` | No fact with that prefix can have that status |
 | `EMPTY_FACT_KEY` | | A declared fact name is empty or whitespace |
+| `BAD_FACT_TYPE` | `fact`, `reason` | An integer type object is malformed (since 0.14). `reason` is one of `type` (not `"int"`), `missing_bound` (`min` or `max` absent), `bound_not_integer`, `bound_out_of_range` (outside ±(2^53 − 1)), `min_above_max`, `extra_field`. Reported once per fact, with the first reason in this order |
 | `EMPTY_FACT_STATUSES` | `fact` | A declared fact has no allowed statuses |
 | `EMPTY_FACT_STATUS` | `fact` | An allowed status is empty or whitespace |
 | `DUPLICATE_FACT_STATUS` | `fact`, `status` | A status is listed twice for one fact |

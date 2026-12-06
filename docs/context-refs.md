@@ -118,8 +118,8 @@ what caused it:
 
 A host that keeps the reference host's checks (`@mowaos/host-browser`) can refuse a
 `SYSTEM` step that names no `mowa.policy` or `mowa.trigger` before the kernel runs, with
-the option `requireSystemReferences` (since 0.13.1). It is off by default in 0.13, and
-planned to be on by default in 0.14.
+the option `requireSystemReferences` (since 0.13.1). It was off by default in 0.13,
+and is on by default since 0.14; a host opts out with `requireSystemReferences: false`.
 
 **`mowa.auth`** records how the host authenticated the actor:
 

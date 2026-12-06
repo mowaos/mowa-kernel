@@ -32,8 +32,8 @@ JSON response.
 | `startJson` | `{sessionId, event, flow, ctx}` | `{status: "OK", commit}` |
 | `advanceJson` | `{session, event, flow, facts?, ctx}` | `{status: "OK", commit}` |
 | `dedupKeyJson` | `{op: "START" \| "ADVANCE", sessionId, event}` | `{status: "OK", dedupKey, intentHash}` |
-| `kernelVersion` | (none) | The version as a plain string, e.g. `"0.13.0"` |
-| `recordFormat` | (none) | The record format this kernel writes, as a plain string, e.g. `"mowa.record/1-draft.1"` (since 0.13) |
+| `kernelVersion` | (none) | The version as a plain string, e.g. `"0.14.0"` |
+| `recordFormat` | (none) | The record format this kernel writes, as a plain string, e.g. `"mowa.record/1-draft.2"` (since 0.13) |
 
 Request and response objects follow kernel-spec.md (events, context, facts, sessions,
 commits) and reject unknown fields.
@@ -61,12 +61,21 @@ host does this automatically.
   `actor.type` from that identity, never from the client's own claim. The kernel only
   checks that the type is allowed (flow-spec.md, section 7).
 - **Time.** `ctx.asOf` MUST come from the host's clock, not from the event. It MUST NOT
-  go backwards for a session (the kernel refuses with `TIME_REGRESSED`).
+  go backwards for a session (the kernel refuses with `TIME_REGRESSED`). Since 0.14
+  the kernel compares times itself (flow-spec.md, section 5.1): "at most two hours in
+  this state" is a `state_age` guard, and "past the due date" an `asof_compare` against
+  an integer fact. A host SHOULD express such rules in the flow rather than measure the
+  time itself and supply a status: the kernel's comparison is replayed from the record,
+  while a status the host computed is only its claim.
 - **Events.** Event `id`s SHOULD be unique. `idempotencyKey` SHOULD be chosen by the
   sender and reused when the same request is retried (section 4).
-- **Facts.** Facts are categorical statuses computed by the host's **fact providers**
+- **Facts.** Facts are computed by the host's **fact providers**: categorical statuses
   (for example, checking a party against a sanctions list gives
-  `check:sanctions = PASS | HIT`). A fact provider SHOULD be a pure function of its
+  `check:sanctions = PASS | HIT`) and, since 0.14, bounded integers such as a due date
+  in epoch milliseconds. Integer facts MUST be passed as JSON integers, never as
+  strings (`INVALID_FACT_VALUE`). A deadline that needs a calendar (working days, a
+  local time zone) is computed by the host and supplied as an integer fact, with its
+  source recorded (`mowa.fact.<name>`, context-refs.md). A fact provider SHOULD be a pure function of its
   inputs and of versioned reference data, so its output can be recomputed later. The
   versions of reference data used SHOULD be recorded in `ctx.contextRefs`, e.g.
   `{"feed:sanctions": "2026-11-01@<content hash>"}`. Facts MUST NOT contain personal
@@ -248,6 +257,19 @@ Moving a running case to a new format, like moving it to a new flow version, is 
 recorded step of its own, planned for a later release. Until then a case finishes on
 the format it started under.
 
+**In practice, from 0.14.** `@mowaos/kernel` ships the latest draft.1 kernel next to
+its own draft.2 kernel, each checked against a SHA-256 pinned in the package.
+`loadKernels()` returns one kernel per format, newest first; `loadKernel()` still
+returns the newest only, for hosts with no older sessions. A host that upgrades to 0.14
+with open draft.1 sessions MUST load both, or those sessions stop with
+`UNSUPPORTED_FORMAT` until it does. Flows are unaffected: a flow that uses a 0.14 guard
+cannot be pinned by a draft.1 session, so the draft.1 kernel never needs to read one.
+
+A host that measured time itself for draft.1 flows (section 2) keeps doing so for its
+draft.1 sessions, which finish under the rules they started with. New flow versions,
+run on draft.2, use the comparison guards instead; once no draft.1 session is open, the
+host can drop its own measurement.
+
 ## 7. AI agents
 
 AI agents (a model that reads a case and proposes the next step, for example through an
@@ -335,6 +357,8 @@ verifiers check it with `--people`. This is the proof the terminal check is not.
 | Section | How |
 | --- | --- |
 | 1 | `WasmKernelBridge` wraps the WASM functions; flow handles are reloaded on eviction |
+| 2 | Since 0.14, `requireSystemReferences` is on by default: a `SYSTEM` step without `mowa.policy` and `mowa.trigger` is refused before the kernel runs. A host opts out with `requireSystemReferences: false` |
+| 6.2 | `olderKernels` holds one kernel per older format; each session advances on the kernel of its `format`. New flows are installed in the main kernel; older kernels load stored flows when a session needs them |
 | 3 | `IndexedDbStorage.atomicCommit`: one IndexedDB transaction over the `sessions`, `idempotency`, `audit_log`, `outbox` and `steps` stores, with a version check. `MemoryStorage` does the same in memory for tests |
 | 3 | `WebLocksSessionLock` serialises each session within a browser profile |
 | 4 | Duplicate lookup with intent-hash comparison in `MowaBrowserHost` |
