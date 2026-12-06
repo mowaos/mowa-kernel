@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/mowa-canon", "crates/mowa-anchor", "crates/mowa-flow", "crates/mowa-core", "crates/mowa-wasm", "crates/mowa-kernel"]
 
 [workspace.package]
-version = "0.13.1"
+version = "0.14.0"
 edition = "2021"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -22,9 +22,9 @@ proptest = "1"
 wasm-bindgen = "0.2"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "fast"] }
 base64 = "0.22"
-mowa-canon = { path = "crates/mowa-canon", version = "=0.13.1" }
-mowa-flow = { path = "crates/mowa-flow", version = "=0.13.1" }
-mowa-core = { path = "crates/mowa-core", version = "=0.13.1" }
+mowa-canon = { path = "crates/mowa-canon", version = "=0.14.0" }
+mowa-flow = { path = "crates/mowa-flow", version = "=0.14.0" }
+mowa-core = { path = "crates/mowa-core", version = "=0.14.0" }
 
 # Strict determinism and safety lints
 [workspace.lints.rust]

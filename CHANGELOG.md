@@ -4,9 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.14.0 (unreleased)
-
-Not released yet.
+## 0.14.0
 
 **Time-based decisions are replayed, not asserted.** A flow can now say "at most two
 hours in this state" or "at or past the due date" itself, and the kernel computes it from
