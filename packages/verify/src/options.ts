@@ -15,7 +15,7 @@ export function parseTrustFile(text: string): [origin: string, publicKey: string
   return lines(text).map(parseTrustSpec);
 }
 
-/** One `<actor id>=<base64 key>` entry, such as `person:alice=MCow…`. */
+/** One `<actor id>=[<algorithm>:]<base64 key>` entry, such as `person:alice=MCow…`. */
 export function parsePeopleSpec(line: string): [actorId: string, publicKey: string] {
   const at = line.indexOf("=");
   if (at <= 0) throw new Error(`--people expects <actor id>=<base64 key> or a file of them, got '${line}'.`);
@@ -32,6 +32,18 @@ function lines(text: string): string[] {
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"));
+}
+
+/** One `<source>=[<algorithm>:]<base64 key>` entry: a fact source's key (context-refs.md, section 5). */
+export function parseSystemsSpec(line: string): [source: string, publicKey: string] {
+  const at = line.indexOf("=");
+  if (at <= 0) throw new Error(`--systems expects <source>=<key> or a file of them, got '${line}'.`);
+  return [line.slice(0, at), line.slice(at + 1)];
+}
+
+/** The entries of a systems file, one per line, as in a trust file. */
+export function parseSystemsFile(text: string): [source: string, publicKey: string][] {
+  return lines(text).map(parseSystemsSpec);
 }
 
 /** `<whole number><s|m|h|d>`, such as 30d, in milliseconds. */

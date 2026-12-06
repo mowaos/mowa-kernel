@@ -10,7 +10,7 @@ use crate::types::{
     CanonicalEvent, Commit, DecisionContext, DecisionFacts, SideEffect, TransitionAudit,
     WorkflowSession,
 };
-use crate::KERNEL_VERSION;
+use crate::{KERNEL_VERSION, RECORD_FORMAT};
 
 /// Borrowed inputs: the kernel cannot mutate any of them (enforced by `&`).
 #[derive(Debug, Clone, Copy)]
@@ -69,6 +69,7 @@ pub fn start(input: StartInput<'_>) -> Result<Commit, KernelError> {
 
     let new_session = WorkflowSession {
         id: session_id.to_owned(),
+        format: RECORD_FORMAT.to_owned(),
         case_id: event.case_id.clone(),
         workflow_id: def.id.clone(),
         workflow_version: def.version.clone(),
@@ -106,6 +107,12 @@ pub fn advance(input: AdvanceInput<'_>) -> Result<Commit, KernelError> {
     } = input;
     let def = flow.definition();
 
+    if session.format != RECORD_FORMAT {
+        return Err(KernelError::UnsupportedFormat {
+            session: session.format.clone(),
+            kernel: RECORD_FORMAT.to_owned(),
+        });
+    }
     if def.status == FlowStatus::Draft {
         return Err(not_active(def));
     }
@@ -313,7 +320,7 @@ fn build_commit(step: Step<'_>) -> Result<Commit, KernelError> {
         workflow_id: def.id.clone(),
         workflow_version: def.version.clone(),
         flow_hash: flow.content_hash().to_owned(),
-        kernel_version: KERNEL_VERSION.to_owned(),
+        format: new_session.format.clone(),
         decision_hash,
         context_refs: ctx.context_refs.clone(),
         facts_hash,
@@ -335,6 +342,7 @@ fn build_commit(step: Step<'_>) -> Result<Commit, KernelError> {
         new_session,
         expected_session_version: from_version,
         audit,
+        kernel_version: KERNEL_VERSION.to_owned(),
         dedup_key,
         outbox,
     })

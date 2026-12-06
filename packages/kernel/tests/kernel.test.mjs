@@ -14,7 +14,11 @@ const rootVersion = JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8
 
 // Run the published example (docs/vectors/basic-approval.json) on a kernel and
 // compare every byte of output with the recorded commits.
+// Commits match the vector exactly, apart from kernelVersion, which is outside every hash.
+const withoutVersion = ({ kernelVersion: _, ...rest }) => rest;
+
 function runVectors(kernel) {
+  assert.equal(kernel.recordFormat(), vectors.format);
   const { flow, start, advance } = vectors.inputs;
   const loaded = JSON.parse(kernel.loadFlowJson(JSON.stringify(flow)));
   assert.equal(loaded.status, "OK");
@@ -23,7 +27,8 @@ function runVectors(kernel) {
   const sessionId = vectors.outputs.start.newSession.id;
   const s = JSON.parse(kernel.startJson(JSON.stringify({ sessionId, event: start.event, flow, ctx: start.ctx })));
   assert.equal(s.status, "OK");
-  assert.deepEqual(s.commit, vectors.outputs.start);
+  assert.equal(s.commit.kernelVersion, kernel.kernelVersion());
+  assert.deepEqual(withoutVersion(s.commit), vectors.outputs.start);
 
   const a = JSON.parse(
     kernel.advanceJson(
@@ -31,7 +36,7 @@ function runVectors(kernel) {
     )
   );
   assert.equal(a.status, "OK");
-  assert.deepEqual(a.commit, vectors.outputs.advance);
+  assert.deepEqual(withoutVersion(a.commit), vectors.outputs.advance);
 }
 
 describe("@mowaos/kernel", () => {

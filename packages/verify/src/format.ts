@@ -22,7 +22,9 @@ export function formatReport(report: VerifyReport): FormattedReport {
     const coverage = anchorCoverage(report);
     const label = coverage === "all" ? "PASS" : coverage === "some" ? "PASS (anchored in part)" : "PASS (internal consistency only)";
     stdout.push(
-      `${label}: ${report.sessionsChecked} session(s), ${report.totalStepsVerified} step(s), ${report.flowsChecked} flow(s) verified (kernel ${report.verifierKernelVersion}).`
+      `${label}: ${report.sessionsChecked} session(s), ${report.totalStepsVerified} step(s), ${report.flowsChecked} flow(s) verified (` +
+        (report.recordFormats?.length ? `record format ${report.recordFormats.join(", ")}, ` : "") +
+        `kernel ${report.verifierKernelVersion}).`
     );
     if (coverage === "none") {
       stdout.push("  No trusted anchor: this shows the record is consistent, not when it was made or that it was not rewritten.");
@@ -81,7 +83,34 @@ export function formatReport(report: VerifyReport): FormattedReport {
     if (r.result === "UNTRUSTED") stdout.push(`  (anchor ${r.index}: not signed by a trusted key; ignored)`);
   }
   formatPeople(report, stdout, stderr);
+  formatReferences(report, stdout, stderr);
   return { stdout, stderr };
+}
+
+/** The reserved context-reference lines (docs/context-refs.md, section 8), when there is anything to say. */
+function formatReferences(report: VerifyReport, stdout: string[], stderr: string[]): void {
+  const r = report.references;
+  if (!r) return;
+  const where = (x: { sessionId: string; version: number | null }) => `${x.sessionId} step ${x.version ?? "?"}`;
+  if (r.verdict === "FAIL") {
+    stderr.push(`REFERENCES FAIL${r.requireFactSignatures ? " (fact signatures required)" : ""}: ${r.reason ?? ""}`);
+    for (const p of r.problems) stderr.push(`  - ${where(p)} ${p.name}: ${p.result}: ${p.message}`);
+  } else if (r.verdict === "FLAGGED") {
+    stdout.push(`REFERENCES FLAGGED: ${r.reason ?? ""}`);
+    for (const f of r.flagged) stdout.push(`  - ${where(f)}: no ${f.missing.join(" or ")}`);
+  }
+  if (r.systemSteps.length) {
+    stdout.push(`  SYSTEM steps by trigger: ${r.systemSteps.map((t) => `${t.trigger} ×${t.steps}`).join(", ")}.`);
+  }
+  const unsupplied = r.policies.filter((p) => !p.supplied);
+  if (unsupplied.length) {
+    stdout.push(`  Policies named but not supplied (the host asserts them; nothing checks them): ${unsupplied.map((p) => p.hash.slice(0, 12) + "…").join(", ")}.`);
+  }
+  const signed = r.facts.filter((f) => f.result === "OK").length;
+  const untrusted = r.facts.filter((f) => f.result === "UNTRUSTED").length;
+  if (signed || untrusted) {
+    stdout.push(`  Facts: ${signed} signed by a trusted source` + (untrusted ? `, ${untrusted} signed by a source with no key given (not evidence)` : "") + ".");
+  }
 }
 
 /** Whether trusted anchors cover every step of every session, some steps, or none. */

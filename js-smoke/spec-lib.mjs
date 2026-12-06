@@ -10,6 +10,9 @@ export function canon(x) {
   if (Array.isArray(x)) return "[" + x.map(canon).join(",") + "]";
   return "{" + Object.keys(x).sort().map((k) => JSON.stringify(k) + ":" + canon(x[k])).join(",") + "}";
 }
+// The identifier rule (flow-spec.md, section 2; kernel-spec.md, section 2.1).
+export const IDENTIFIER = /^[A-Za-z0-9._:\-]{1,128}$/;
+
 export const H = (x) => createHash("sha256").update(canon(x), "utf8").digest("hex");
 
 // Sets (startActors, allowedActors): duplicates removed, sorted by UTF-8 bytes (section 3).
@@ -71,6 +74,8 @@ export function expectedHashes(op, sessionId, fromVersion, event, facts, ctx, fl
 }
 
 export function check(commit, expected) {
+  assert.equal(commit.audit.format, commit.newSession.format, "audit format equals session format");
+  assert.ok(!("kernelVersion" in commit.audit), "kernelVersion is outside the audit record");
   assert.equal(commit.audit.flowHash, expected.flowHash, "flowHash");
   assert.equal(commit.audit.factsHash, expected.factsHash, "factsHash");
   assert.equal(commit.audit.decisionHash, expected.decisionHash, "decisionHash");

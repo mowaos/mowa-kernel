@@ -20,5 +20,10 @@ pub use guard::eval_guard;
 pub use ids::{advance_dedup_key, start_dedup_key};
 pub use types::*;
 
-/// Recorded in every audit record. Bumped whenever any hash or id formula changes.
+/// The kernel release. Recorded on each commit as information, outside every hash.
 pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The record format this kernel writes (hashing-spec.md, section 9). Covered by every
+/// `result_hash`. Changes only when a formula or the meaning of a step changes; a release
+/// that changes no decision keeps it.
+pub const RECORD_FORMAT: &str = "mowa.record/1-draft.1";

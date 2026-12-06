@@ -4,7 +4,7 @@
  * verifier checks it against keys it trusts for that person, never keys from the bundle.
  * Without them, the record says who acted only as the host recorded it.
  */
-import { publicKeyProblem, toHex, verifyEd25519 } from "./anchor.js";
+import { checkSignature, readKey, type KeyMaterial } from "./keys.js";
 import { canon, sha256Hex, withEventDefaults } from "./spec-hash.js";
 
 /**
@@ -16,9 +16,20 @@ import { canon, sha256Hex, withEventDefaults } from "./spec-hash.js";
 export const PERSON_SIGNATURE_TYPE = "mowa.person-signature/2";
 export const PERSON_SIGNATURE_TYPE_V1 = "mowa.person-signature/1";
 export const EFFECT_DECISION_TYPE = "mowa.effect-decision/1";
-/** The `contextRefs` keys that carry a step's signature. */
-export const PERSON_KEY_REF = "personKey";
-export const PERSON_SIG_REF = "personSig";
+/** The `contextRefs` keys that carry a step's signature (reserved names, since 0.13). */
+export const PERSON_KEY_REF = "mowa.personKey";
+export const PERSON_SIG_REF = "mowa.personSig";
+/**
+ * The names from 0.10.1 to 0.12.0. Read on draft formats and on records from before
+ * formats; a step carrying both pairs is MALFORMED (context-refs.md, section 7).
+ */
+export const OLD_PERSON_KEY_REF = "personKey";
+export const OLD_PERSON_SIG_REF = "personSig";
+
+/** True when the record format still reads the names from before 0.13: drafts, and records with no format. */
+export function readsOldNames(format: unknown): boolean {
+  return typeof format !== "string" || format.includes("-draft.");
+}
 /** Actor ids that name a person; the steps they take are the ones that can be signed. */
 export const PERSON_ID_PREFIX = "person:";
 
@@ -26,40 +37,21 @@ const utf8 = new TextEncoder();
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /** A key the verifier trusts for one person. Never taken from the bundle. */
-export interface PersonKey {
+export interface PersonKey extends KeyMaterial {
   /** The actor id the key belongs to, such as `person:alice`. */
   actorId: string;
-  /** Raw 32-byte Ed25519 public key. */
-  publicKey: Uint8Array;
-  /** Lowercase hex SHA-256 of `publicKey`. */
-  keyId: string;
-}
-
-function fromBase64(text: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 !== 0) return null;
-  const bin = atob(text);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
 }
 
 /**
- * Trust `publicKey` (base64, raw 32 bytes) for the person `actorId`. Throws for ids that
- * do not name a person and for keys that must never be trusted.
+ * Trust `publicKey` (`[<algorithm>:]<base64>`, Ed25519 when no algorithm is named) for
+ * the person `actorId`. Throws for ids that do not name a person, unknown algorithms,
+ * and keys that must never be trusted.
  */
 export async function personKey(actorId: string, publicKey: string): Promise<PersonKey> {
   if (!actorId.startsWith(PERSON_ID_PREFIX) || actorId.length === PERSON_ID_PREFIX.length) {
     throw new Error(`A person key needs the person's actor id (${PERSON_ID_PREFIX}<name>), got '${actorId}'.`);
   }
-  const raw = fromBase64(publicKey);
-  if (!raw || raw.length !== 32) throw new Error(`The key for '${actorId}' is not a base64 32-byte Ed25519 key.`);
-  const problem = publicKeyProblem(raw);
-  if (problem) throw new Error(`Refusing to trust the key for '${actorId}': ${problem}.`);
-  return { actorId, publicKey: raw, keyId: toHex(await sha256(raw)) };
+  return { actorId, ...(await readKey(actorId, publicKey)) };
 }
 
 /** The case state a person saw when signing: the session, and the result hash of its latest step (null before the first). */
@@ -88,10 +80,9 @@ export function effectDecisionMessage(effectId: string, decision: "CONFIRM" | "R
   return utf8.encode(canon({ type: EFFECT_DECISION_TYPE, effectId, decision, transitionId }));
 }
 
-/** True if `signature` (base64) is `key`'s valid, strict Ed25519 signature of `message`. */
+/** True if `signature` (base64) is `key`'s valid signature of `message`, by the key's algorithm (strict for Ed25519). */
 export async function checkPersonSignature(key: PersonKey, message: Uint8Array, signature: string): Promise<boolean> {
-  const sig = fromBase64(signature);
-  return sig !== null && verifyEd25519(key.publicKey, message, sig);
+  return (await checkSignature(key, message, signature)) === "VALID";
 }
 
 export type PersonVerdict = "SIGNED" | "UNSIGNED" | "NOT_CHECKED" | "SIGNATURE_FAIL";
@@ -198,7 +189,9 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
     const key = people.find((k) => k.keyId === keyId && k.actorId === actorId);
     if (!key) return { result: "UNTRUSTED", keyId };
     for (const [i, message] of messages.entries()) {
-      if (await checkPersonSignature(key, message, sig)) return { result: i === 0 ? "OK" : "EVENT_ONLY", keyId };
+      const checked = await checkSignature(key, message, sig);
+      if (checked === "WRONG_LENGTH") return { result: "MALFORMED", keyId };
+      if (checked === "VALID") return { result: i === 0 ? "OK" : "EVENT_ONLY", keyId };
     }
     return { result: "SIGNATURE_INVALID", keyId };
   };
@@ -225,9 +218,12 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
       const actor = isObject(event.actor) ? event.actor : {};
       const actorId = typeof actor.id === "string" ? actor.id : "";
       const refs = isObject(step.ctx) && isObject(step.ctx.contextRefs) ? step.ctx.contextRefs : {};
-      const keyId = refs[PERSON_KEY_REF];
-      const sig = refs[PERSON_SIG_REF];
-      const signed = keyId !== undefined || sig !== undefined;
+      const hasNew = refs[PERSON_KEY_REF] !== undefined || refs[PERSON_SIG_REF] !== undefined;
+      const hasOld =
+        readsOldNames(audit.format) && (refs[OLD_PERSON_KEY_REF] !== undefined || refs[OLD_PERSON_SIG_REF] !== undefined);
+      const keyId = hasNew ? refs[PERSON_KEY_REF] : refs[OLD_PERSON_KEY_REF];
+      const sig = hasNew ? refs[PERSON_SIG_REF] : refs[OLD_PERSON_SIG_REF];
+      const signed = hasNew || hasOld;
       const commit = isObject(step.commit) && isObject(step.commit.newSession) ? step.commit.newSession : {};
       const version = typeof commit.version === "number" ? commit.version : null;
       const state: SignedState = { sessionId: s.sessionId, prevResultHash };
@@ -236,6 +232,11 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
       const at = { sessionId: s.sessionId, version, actorId };
       if (!signed) {
         steps.push({ ...at, result: "MISSING" });
+        continue;
+      }
+      if (hasNew && hasOld) {
+        // Both pairs: a reader of one name could see another signature (context-refs.md, section 7).
+        steps.push({ ...at, result: "MALFORMED" });
         continue;
       }
       // The /2 form binds the state the person saw; the /1 form (0.10.1) only the event.

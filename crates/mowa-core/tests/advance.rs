@@ -64,7 +64,7 @@ fn flow() -> ValidatedFlow {
 
 fn session_on(flow: &ValidatedFlow, state: &str) -> WorkflowSession {
     serde_json::from_value(json!({
-        "id": "S1", "caseId": "C1", "workflowId": "TEST_FLOW", "workflowVersion": "1",
+        "id": "S1", "format": mowa_core::RECORD_FORMAT, "caseId": "C1", "workflowId": "TEST_FLOW", "workflowVersion": "1",
         "flowHash": flow.content_hash(),
         "state": state, "variables": {}, "version": 7, "createdAt": 0, "updatedAt": 0
     }))
@@ -577,4 +577,88 @@ proptest! {
         let b = run(&fl, &s, &e, &f, &c).unwrap();
         prop_assert_eq!(a.audit.decision_hash, b.audit.decision_hash);
     }
+}
+
+#[test]
+fn start_records_the_format_and_advance_refuses_another() {
+    let f = flow();
+    let c = begin(&f, &event("OPEN", "CLIENT"), &ctx(1)).unwrap();
+    assert_eq!(c.new_session.format, mowa_core::RECORD_FORMAT);
+    assert_eq!(c.audit.format, mowa_core::RECORD_FORMAT);
+    assert_eq!(c.kernel_version, mowa_core::KERNEL_VERSION);
+
+    // Check 0 comes before every other check, even FLOW_NOT_ACTIVE.
+    let mut other = session_on(&f, "INTAKE");
+    other.format = "mowa.record/1-draft.0".to_owned();
+    let mut draft = flow_def();
+    draft.status = FlowStatus::Draft;
+    let draft = ValidatedFlow::new(draft).unwrap();
+    let err = advance(AdvanceInput {
+        session: &other,
+        event: &event("INTAKE_COMPLETED", "CLIENT"),
+        flow: &draft,
+        facts: &DecisionFacts::default(),
+        ctx: &ctx(1),
+    })
+    .unwrap_err();
+    assert_eq!(
+        err,
+        KernelError::UnsupportedFormat {
+            session: "mowa.record/1-draft.0".to_owned(),
+            kernel: mowa_core::RECORD_FORMAT.to_owned(),
+        }
+    );
+}
+
+#[test]
+fn a_session_without_format_cannot_be_read() {
+    let f = flow();
+    let r: Result<WorkflowSession, _> = serde_json::from_value(json!({
+        "id": "S1", "caseId": "C1", "workflowId": "TEST_FLOW", "workflowVersion": "1",
+        "flowHash": f.content_hash(),
+        "state": "INTAKE", "variables": {}, "version": 0, "createdAt": 0, "updatedAt": 0
+    }));
+    assert!(r.is_err());
+}
+
+#[test]
+fn the_kernel_version_is_outside_every_hash() {
+    let f = flow();
+    let c = run(
+        &f,
+        &session_on(&f, "INTAKE"),
+        &event("INTAKE_COMPLETED", "CLIENT"),
+        &DecisionFacts::default(),
+        &ctx(1),
+    )
+    .unwrap();
+    let mut other = c.clone();
+    other.kernel_version = "9.9.9".to_owned();
+    // Recompute resultHash the way a verifier does: blank, then hash the four parts.
+    let mut s = other.new_session.clone();
+    let mut a = other.audit.clone();
+    s.last_result_hash = None;
+    a.result_hash = String::new();
+    let h = mowa_canon::hash_of(&(&s, &a, &other.outbox, other.expected_session_version)).unwrap();
+    assert_eq!(h, c.audit.result_hash);
+    let audit = serde_json::to_value(&c.audit).unwrap();
+    assert!(audit.get("kernelVersion").is_none());
+    assert_eq!(audit["format"], mowa_core::RECORD_FORMAT);
+}
+
+#[test]
+fn event_identifiers_are_checked_in_order() {
+    let ok = event("INTAKE_COMPLETED", "CLIENT");
+    assert_eq!(ok.bad_identifier(), None);
+    let mut e = ok.clone();
+    e.actor.id = "anna müller".to_owned();
+    assert_eq!(e.bad_identifier(), Some(("actor.id", "anna müller")));
+    e.actor.actor_type = String::new();
+    assert_eq!(e.bad_identifier(), Some(("actor.type", "")));
+    e.event_type = "x".repeat(129);
+    assert_eq!(e.bad_identifier().map(|(f, _)| f), Some("type"));
+    e.event_type = "a.b_c:d-E9".to_owned();
+    e.actor.actor_type = "x".repeat(128);
+    e.actor.id = "u-1".to_owned();
+    assert_eq!(e.bad_identifier(), None);
 }

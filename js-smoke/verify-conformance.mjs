@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { H, check, expectedHashes, flowContent, resultHashOf } from "./spec-lib.mjs";
+import { H, IDENTIFIER, check, expectedHashes, flowContent, resultHashOf } from "./spec-lib.mjs";
 
 const require = createRequire(import.meta.url);
 const pkgDir = process.env.MOWA_WASM_PKG ?? new URL("../pkg/", import.meta.url).pathname;
@@ -69,6 +69,21 @@ function valid(s, x, root = schema) {
 
 // ---- Kernel conformance ---------------------------------------------------------
 
+test("kernel: the vectors are for this kernel's record format", () => {
+  assert.equal(conformance.format, kernel.recordFormat());
+});
+
+// The event fields the identifier rule covers, in the order the interface checks them.
+const eventIdentifiers = (e) => [["type", e.type], ["actor.type", e.actor?.type], ["actor.id", e.actor?.id]];
+
+function checkBadRequest(label, out, expect) {
+  for (const k of ["reason", "field", "value"]) if (k in expect) assert.deepEqual(out[k], expect[k], `${label} ${k}`);
+  if (expect.reason === "BAD_IDENTIFIER") {
+    // Independently: the reported field is the first that breaks the rule.
+    assert.ok(!IDENTIFIER.test(out.value), `${label} value breaks the rule`);
+  }
+}
+
 for (const c of conformance.cases) {
   test(`kernel: ${c.name}`, () => {
     let session = null;
@@ -83,7 +98,12 @@ for (const c of conformance.cases) {
 
       if (step.call === "dedupKey") {
         const out = call(kernel.dedupKeyJson, { op: step.op, sessionId: step.sessionId, event });
-        assert.equal(out.status, "OK", label);
+        assert.equal(out.status, expect.status ?? "OK", label);
+        if (out.status === "BAD_REQUEST") {
+          checkBadRequest(label, out, expect);
+          results.push(out);
+          return;
+        }
         const op = step.op === "START" ? "start" : "advance";
         assert.equal(out.dedupKey, H({ op, sessionId: step.sessionId, caseId: event.caseId, idempotencyKey: event.idempotencyKey }), `${label} dedupKey formula`);
         const intent = H({ actor: event.actor, caseId: event.caseId, effectiveAt: event.effectiveAt ?? null, payload: event.payload ?? {}, source: event.source, type: event.type });
@@ -99,7 +119,7 @@ for (const c of conformance.cases) {
       const out =
         step.call === "start"
           ? call(kernel.startJson, { sessionId: step.sessionId, event, flow, ctx })
-          : call(kernel.advanceJson, { session, event, flow, facts, ctx });
+          : call(kernel.advanceJson, { session: mergePatch(session, step.sessionPatch ?? {}), event, flow, facts, ctx });
       results.push(out.commit?.audit ?? out);
       assert.equal(out.status, expect.status, `${label} status: ${JSON.stringify(out.error ?? out.reason ?? "")}`);
 
@@ -108,6 +128,11 @@ for (const c of conformance.cases) {
         for (const [k, v] of Object.entries(expect.error ?? {})) assert.deepEqual(out.error[k], v, `${label} error.${k}`);
         return;
       }
+      if (out.status === "BAD_REQUEST") {
+        checkBadRequest(label, out, expect);
+        return;
+      }
+      for (const [field, value] of eventIdentifiers(event)) assert.match(value, IDENTIFIER, `${label} ${field}`);
 
       const commit = out.commit;
       assert.equal(commit.newSession.state, expect.state, `${label} state`);
@@ -128,7 +153,8 @@ for (const c of conformance.cases) {
       assert.equal(commit.newSession.lastResultHash, commit.audit.resultHash, `${label} lastResultHash`);
       assert.equal(commit.audit.prevResultHash, session && step.call === "advance" ? session.lastResultHash : null, `${label} prevResultHash`);
       assert.equal(commit.expectedSessionVersion, fromVersion, `${label} expectedSessionVersion`);
-      assert.equal(commit.audit.kernelVersion, kernel.kernelVersion(), `${label} kernelVersion`);
+      assert.equal(commit.audit.format, conformance.format, `${label} format`);
+      assert.equal(commit.kernelVersion, kernel.kernelVersion(), `${label} kernelVersion`);
       session = commit.newSession;
     });
   });

@@ -1,5 +1,6 @@
 {
-  "description": "Kernel conformance cases. Each case runs its steps in order against `flow` (with any `flowPatch` applied as a JSON merge patch, RFC 7386). An advance step uses the session from the case's last successful start or advance. Steps omit fields that equal `eventDefaults` and `ctxDefaults`; the event fields given replace the defaults one by one. For every OK step the runner also recomputes all hashes independently (hashing-spec.md). See docs/kernel-spec.md.",
+  "description": "Kernel conformance cases. Each case runs its steps in order against `flow` (with any `flowPatch` applied as a JSON merge patch, RFC 7386). An advance step uses the session from the case's last successful start or advance. Steps omit fields that equal `eventDefaults` and `ctxDefaults`; the event fields given replace the defaults one by one. For every OK step the runner also recomputes all hashes independently (hashing-spec.md). A step may give `sessionPatch`, a JSON merge patch applied to that session before the advance. A `BAD_REQUEST` step gives `reason`, and `field` and `value` where the interface reports them. `format` is the record format the vectors are for (hashing-spec.md, section 9): every OK step must record it. See docs/kernel-spec.md.",
+  "format": "mowa.record/1-draft.1",
   "flow": {
     "id": "example.review",
     "version": "1",
@@ -1379,6 +1380,245 @@
             "version": 1,
             "guardFailed": true,
             "outbox": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "start records the record format on the session and the audit record",
+      "spec": "kernel-spec.md#3-start",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance refuses a session of another record format, before any other check",
+      "spec": "kernel-spec.md#4-advance",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "approve",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "facts": {
+            "facts": {
+              "check:screening": "PASS"
+            }
+          },
+          "sessionPatch": {
+            "format": "mowa.record/1-draft.0"
+          },
+          "flowPatch": {
+            "status": "DRAFT"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "UNSUPPORTED_FORMAT",
+            "error": {
+              "session": "mowa.record/1-draft.0",
+              "kernel": "mowa.record/1-draft.1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a session without format (kernel 0.12.0 or earlier) is a bad request",
+      "spec": "kernel-spec.md#9-errors",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "approve",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "facts": {
+            "facts": {
+              "check:screening": "PASS"
+            }
+          },
+          "sessionPatch": {
+            "format": null
+          },
+          "expect": {
+            "status": "BAD_REQUEST"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an event type that breaks the identifier rule is refused before the kernel runs",
+      "spec": "kernel-spec.md#21-event",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "event": {
+            "type": "case opened"
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "BAD_IDENTIFIER",
+            "field": "type",
+            "value": "case opened"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an actor type that breaks the identifier rule is refused",
+      "spec": "kernel-spec.md#21-event",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "approve",
+            "actor": {
+              "type": "",
+              "id": "reviewer-1"
+            }
+          },
+          "facts": {
+            "facts": {
+              "check:screening": "PASS"
+            }
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "BAD_IDENTIFIER",
+            "field": "actor.type",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "an actor id that breaks the identifier rule is refused, even by dedupKey",
+      "spec": "kernel-spec.md#21-event",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "approve",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "anna müller"
+            }
+          },
+          "facts": {
+            "facts": {
+              "check:screening": "PASS"
+            }
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "BAD_IDENTIFIER",
+            "field": "actor.id",
+            "value": "anna müller"
+          }
+        },
+        {
+          "call": "dedupKey",
+          "op": "ADVANCE",
+          "sessionId": "S1",
+          "event": {
+            "type": "approve",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "anna müller"
+            }
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "BAD_IDENTIFIER",
+            "field": "actor.id",
+            "value": "anna müller"
+          }
+        }
+      ]
+    },
+    {
+      "name": "identifiers of 128 ASCII letters, digits and . _ : - are accepted",
+      "spec": "kernel-spec.md#21-event",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "approve",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "person:a.b_c-D9xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          },
+          "facts": {
+            "facts": {
+              "check:screening": "PASS"
+            }
+          },
+          "expect": {
+            "status": "OK",
+            "state": "approved",
+            "version": 1
           }
         }
       ]

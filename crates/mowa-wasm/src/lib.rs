@@ -7,7 +7,11 @@
 //!                 response = { status: "OK", flowHandle, flowHash } | { status: "FLOW_INVALID", errors }
 //!   dedupKeyJson  request = { op: "START" | "ADVANCE", sessionId, event }
 //!                 response = { status: "OK", dedupKey } | { status: "BAD_REQUEST", reason }
-//!   kernelVersion response = string (e.g. "0.12.0")
+//!   kernelVersion response = string (e.g. "0.13.0")
+//!   recordFormat  response = string (e.g. "mowa.record/1-draft.1")
+//!
+//! An event whose `type`, `actor.type` or `actor.id` breaks the identifier rule is
+//! refused as { status: "BAD_REQUEST", reason: "BAD_IDENTIFIER", field, value }.
 //!
 //! In `startJson` and `advanceJson`, the `flow` field can be EITHER:
 //!   1. A full `FlowDefinition` JSON object, OR
@@ -87,12 +91,50 @@ struct DedupRequest {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
 enum Response {
-    Ok { commit: Box<Commit> },
-    KernelError { error: KernelError },
-    FlowInvalid { errors: Vec<FlowError> },
-    FlowHandleNotFound { handle: String },
-    BadRequest { reason: String },
+    Ok {
+        commit: Box<Commit>,
+    },
+    KernelError {
+        error: KernelError,
+    },
+    FlowInvalid {
+        errors: Vec<FlowError>,
+    },
+    FlowHandleNotFound {
+        handle: String,
+    },
+    BadRequest {
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
 }
+
+impl Response {
+    fn bad_request(reason: impl ToString) -> Self {
+        Response::BadRequest {
+            reason: reason.to_string(),
+            field: None,
+            value: None,
+        }
+    }
+}
+
+/// Refuses an event that breaks the identifier rule (kernel-spec.md, 2.1).
+fn event_identifiers_checked(event: &CanonicalEvent) -> Result<(), Response> {
+    match event.bad_identifier() {
+        None => Ok(()),
+        Some((field, value)) => Err(Response::BadRequest {
+            reason: BAD_IDENTIFIER.to_owned(),
+            field: Some(field.to_owned()),
+            value: Some(value.to_owned()),
+        }),
+    }
+}
+
+const BAD_IDENTIFIER: &str = "BAD_IDENTIFIER";
 
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
@@ -120,6 +162,10 @@ enum DedupResponse {
     },
     BadRequest {
         reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
     },
 }
 
@@ -163,9 +209,7 @@ fn inline_flow_checked(input: &str, flow: &FlowInput) -> Result<(), Response> {
     match flow {
         FlowInput::Handle(_) => Ok(()),
         FlowInput::Def(_) => {
-            mowa_canon::reject_duplicate_keys(input).map_err(|e| Response::BadRequest {
-                reason: e.to_string(),
-            })
+            mowa_canon::reject_duplicate_keys(input).map_err(Response::bad_request)
         }
     }
 }
@@ -221,11 +265,12 @@ pub fn load_flow_json_impl(input: &str) -> String {
 
 pub fn advance_json_impl(input: &str) -> String {
     let response = match serde_json::from_str::<AdvanceRequest>(input) {
-        Err(e) => Response::BadRequest {
-            reason: e.to_string(),
-        },
+        Err(e) => Response::bad_request(e),
         Ok(req) => {
-            match inline_flow_checked(input, &req.flow).and_then(|()| resolve_flow(req.flow)) {
+            match event_identifiers_checked(&req.event)
+                .and_then(|()| inline_flow_checked(input, &req.flow))
+                .and_then(|()| resolve_flow(req.flow))
+            {
                 Err(resp) => resp,
                 Ok(flow) => match advance(AdvanceInput {
                     session: &req.session,
@@ -247,11 +292,12 @@ pub fn advance_json_impl(input: &str) -> String {
 
 pub fn start_json_impl(input: &str) -> String {
     let response = match serde_json::from_str::<StartRequest>(input) {
-        Err(e) => Response::BadRequest {
-            reason: e.to_string(),
-        },
+        Err(e) => Response::bad_request(e),
         Ok(req) => {
-            match inline_flow_checked(input, &req.flow).and_then(|()| resolve_flow(req.flow)) {
+            match event_identifiers_checked(&req.event)
+                .and_then(|()| inline_flow_checked(input, &req.flow))
+                .and_then(|()| resolve_flow(req.flow))
+            {
                 Err(resp) => resp,
                 Ok(flow) => match start(StartInput {
                     session_id: &req.session_id,
@@ -274,17 +320,28 @@ pub fn dedup_key_json_impl(input: &str) -> String {
     let response = match serde_json::from_str::<DedupRequest>(input) {
         Err(e) => DedupResponse::BadRequest {
             reason: e.to_string(),
+            field: None,
+            value: None,
         },
-        Ok(req) => match mowa_core::ids::intent_hash(&req.event) {
-            Err(e) => DedupResponse::BadRequest {
-                reason: e.to_string(),
+        Ok(req) => match req.event.bad_identifier() {
+            Some((field, value)) => DedupResponse::BadRequest {
+                reason: BAD_IDENTIFIER.to_owned(),
+                field: Some(field.to_owned()),
+                value: Some(value.to_owned()),
             },
-            Ok(intent_hash) => DedupResponse::Ok {
-                dedup_key: match req.op {
-                    DedupOp::Start => start_dedup_key(&req.session_id, &req.event),
-                    DedupOp::Advance => advance_dedup_key(&req.session_id, &req.event),
+            None => match mowa_core::ids::intent_hash(&req.event) {
+                Err(e) => DedupResponse::BadRequest {
+                    reason: e.to_string(),
+                    field: None,
+                    value: None,
                 },
-                intent_hash,
+                Ok(intent_hash) => DedupResponse::Ok {
+                    dedup_key: match req.op {
+                        DedupOp::Start => start_dedup_key(&req.session_id, &req.event),
+                        DedupOp::Advance => advance_dedup_key(&req.session_id, &req.event),
+                    },
+                    intent_hash,
+                },
             },
         },
     };
@@ -314,6 +371,11 @@ pub fn dedup_key_json(input: &str) -> String {
 #[wasm_bindgen(js_name = kernelVersion)]
 pub fn kernel_version() -> String {
     mowa_core::KERNEL_VERSION.to_string()
+}
+
+#[wasm_bindgen(js_name = recordFormat)]
+pub fn record_format() -> String {
+    mowa_core::RECORD_FORMAT.to_string()
 }
 
 #[cfg(test)]

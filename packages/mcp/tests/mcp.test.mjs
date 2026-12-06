@@ -249,10 +249,10 @@ describe("a person's decision needs a person at a terminal; stored text cannot f
     person(["export", caseId, "--out", out, "--db", db]);
     const steps = JSON.parse(readFileSync(out, "utf8")).sessions[0].steps;
     const { createHash } = await import("node:crypto");
-    const expected = `sha256:${createHash("sha256").update(readFileSync(facts)).digest("hex")}`;
+    const expected = `file:${createHash("sha256").update(readFileSync(facts)).digest("hex")}`;
     const advances = steps.filter((st) => st.call === "advance");
     assert.ok(advances.length > 0, "an advance was recorded");
-    for (const st of advances) assert.equal(st.ctx.contextRefs.factsFile, expected);
+    for (const st of advances) assert.equal(st.ctx.contextRefs["mowa.facts"], expected);
   });
 
   it("serve refuses a flow file that names a key twice", () => {
@@ -379,7 +379,7 @@ describe("person keys: signed steps and effect decisions (since 0.10.1)", () => 
 
     const signedStep = bundle.sessions[0].steps[2];
     assert.equal(signedStep.event.actor.id, "person:alice");
-    assert.equal(signedStep.ctx.contextRefs.personKey, key.keyId);
+    assert.equal(signedStep.ctx.contextRefs["mowa.personKey"], key.keyId);
     // The bundle carries the signed confirm, and the verifier checks it.
     assert.deepEqual(
       bundle.effectDecisions.map((d) => [d.effectId, d.decision, d.by, d.personKey]),

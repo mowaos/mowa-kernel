@@ -1,0 +1,242 @@
+{
+  "description": "Reserved context references (docs/context-refs.md). `grammar`: each name and value, and whether it follows sections 1 and 2 (hosts refuse the invalid ones before the kernel runs; verifiers report them as MALFORMED). `factSignature`: a signed fact, with the exact bytes signed.",
+  "grammar": [
+    {
+      "name": "feed:sanctions",
+      "value": "any text, ünïcode included",
+      "valid": true,
+      "note": "names without the mowa. prefix belong to the host"
+    },
+    {
+      "name": "mowa.policy",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "name": "mowa.policy",
+      "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false,
+      "note": "lowercase hex only"
+    },
+    {
+      "name": "mowa.policy",
+      "value": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "note": "no algorithm prefix"
+    },
+    {
+      "name": "mowa.facts",
+      "value": "file:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "name": "mowa.facts",
+      "value": "log:0:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "name": "mowa.facts",
+      "value": "log:42:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "name": "mowa.facts",
+      "value": "log:042:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "note": "no leading zeros"
+    },
+    {
+      "name": "mowa.facts",
+      "value": "log:-1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false
+    },
+    {
+      "name": "mowa.facts",
+      "value": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "note": "the 0.12 mowa-mcp form"
+    },
+    {
+      "name": "mowa.fact.doc:invoice",
+      "value": "src=system:ocr;v=2.1",
+      "valid": true
+    },
+    {
+      "name": "mowa.fact.doc:invoice",
+      "value": "src=system:ocr;v=2.1;sig=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "valid": true
+    },
+    {
+      "name": "mowa.fact.doc:invoice",
+      "value": "v=2.1;src=ocr",
+      "valid": false,
+      "note": "fields in order"
+    },
+    {
+      "name": "mowa.fact.doc:invoice",
+      "value": "src=ocr",
+      "valid": false,
+      "note": "v is required"
+    },
+    {
+      "name": "mowa.fact.doc:invoice",
+      "value": "src=ocr;v=1;sig=abc",
+      "valid": false,
+      "note": "sig is padded base64"
+    },
+    {
+      "name": "mowa.fact.doc:invoice",
+      "value": "src=o cr;v=1",
+      "valid": false,
+      "note": "src follows the identifier rule"
+    },
+    {
+      "name": "mowa.fact.doc invoice",
+      "value": "src=ocr;v=1",
+      "valid": false,
+      "note": "the fact name follows the identifier rule"
+    },
+    {
+      "name": "mowa.fact.doc:invoice",
+      "value": "src=ocr;v=1;x=y",
+      "valid": false,
+      "note": "no other fields"
+    },
+    {
+      "name": "mowa.trigger",
+      "value": "timer:reminder-48h",
+      "valid": true
+    },
+    {
+      "name": "mowa.trigger",
+      "value": "auto:docs-ready",
+      "valid": true
+    },
+    {
+      "name": "mowa.trigger",
+      "value": "system:erp:orders",
+      "valid": true
+    },
+    {
+      "name": "mowa.trigger",
+      "value": "cron:nightly",
+      "valid": false
+    },
+    {
+      "name": "mowa.trigger",
+      "value": "timer:",
+      "valid": false
+    },
+    {
+      "name": "mowa.trigger",
+      "value": "timer:a b",
+      "valid": false
+    },
+    {
+      "name": "mowa.auth",
+      "value": "token",
+      "valid": true
+    },
+    {
+      "name": "mowa.auth",
+      "value": "terminal",
+      "valid": true
+    },
+    {
+      "name": "mowa.auth",
+      "value": "signature",
+      "valid": true
+    },
+    {
+      "name": "mowa.auth",
+      "value": "link=ab12;by=person:alice",
+      "valid": true
+    },
+    {
+      "name": "mowa.auth",
+      "value": "password",
+      "valid": false
+    },
+    {
+      "name": "mowa.auth",
+      "value": "by=person:alice;link=ab12",
+      "valid": false,
+      "note": "fields in order"
+    },
+    {
+      "name": "mowa.auth",
+      "value": "link=ab12",
+      "valid": false
+    },
+    {
+      "name": "mowa.personKey",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "name": "mowa.personKey",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false
+    },
+    {
+      "name": "mowa.personSig",
+      "value": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "valid": true
+    },
+    {
+      "name": "mowa.personSig",
+      "value": "not base64",
+      "valid": false
+    },
+    {
+      "name": "mowa.personSig",
+      "value": "",
+      "valid": false
+    },
+    {
+      "name": "mowa.migration",
+      "value": "anything",
+      "valid": false,
+      "note": "reserved for a later release"
+    },
+    {
+      "name": "mowa.other",
+      "value": "x",
+      "valid": false,
+      "note": "not a reserved name"
+    },
+    {
+      "name": "mowa.policy ",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "note": "names are exact"
+    },
+    {
+      "name": "mowa.trigger",
+      "value": "timer:é",
+      "valid": false,
+      "note": "values are ASCII"
+    }
+  ],
+  "factSignature": {
+    "description": "A fact signature (context-refs.md, section 5). The seed is the Ed25519 private key's 32 bytes, given only so implementations can reproduce the signature (Ed25519 is deterministic). Never use it for anything else.",
+    "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+    "systemsEntry": "system:ocr=iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+    "keyId": "34750f98bd59fcfc946da45aaabe933be154a4b5094e1c4abf42866505f3c97e",
+    "message": {
+      "type": "mowa.fact-signature/1",
+      "fact": "doc:invoice",
+      "status": "VERIFIED",
+      "sessionId": "case-1",
+      "prevResultHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "src": "system:ocr",
+      "v": "2.1"
+    },
+    "signedBytes": "{\"fact\":\"doc:invoice\",\"prevResultHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sessionId\":\"case-1\",\"src\":\"system:ocr\",\"status\":\"VERIFIED\",\"type\":\"mowa.fact-signature/1\",\"v\":\"2.1\"}",
+    "signature": "xQnEpp7vXiWpkhEo9LZqFBtMXlvGZ9igjdqQ0V+dW3Z+Mv1T50pxo2vq0d8Vvh5/koj0kW6kI0DLLb2vpaJcDw==",
+    "contextRef": {
+      "name": "mowa.fact.doc:invoice",
+      "value": "src=system:ocr;v=2.1;sig=xQnEpp7vXiWpkhEo9LZqFBtMXlvGZ9igjdqQ0V+dW3Z+Mv1T50pxo2vq0d8Vvh5/koj0kW6kI0DLLb2vpaJcDw=="
+    }
+  }
+}

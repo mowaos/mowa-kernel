@@ -178,7 +178,7 @@ or claims to describe this bundle, and is wrong.
 PASS:
 
 ```
-PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.12.0).
+PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (record format mowa.record/1-draft.1, kernel 0.13.0).
   Steps not covered by a trusted anchor show internal consistency only.
   - case-alpha: 7 steps (v6, resultHash …)
 ANCHORED

@@ -61,10 +61,11 @@ const started = () => {
 const advanceReq = (session, type) => ({ session, event: event(type), flow, facts, ctx });
 
 test("exports the expected functions", () => {
-  for (const name of ["startJson", "advanceJson", "dedupKeyJson", "kernelVersion", "loadFlowJson"]) {
+  for (const name of ["startJson", "advanceJson", "dedupKeyJson", "kernelVersion", "recordFormat", "loadFlowJson"]) {
     assert.equal(typeof kernel[name], "function", name);
   }
   assert.match(kernel.kernelVersion(), /\S/);
+  assert.match(kernel.recordFormat(), /^mowa\.record\/\d+(-draft\.\d+)?$/);
 });
 
 test("start creates a genesis session committed as an INSERT", () => {

@@ -1,4 +1,5 @@
 import { evaluateAnchors, type AnchorOptions } from "./anchor-report.js";
+import { evaluateReferences, type ReferenceOptions } from "./context-refs.js";
 import { evaluatePeople, type PersonOptions } from "./person.js";
 import {
   effectIdOf,
@@ -28,6 +29,27 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
   const kx = Object.keys(x).filter((k) => x[k] !== undefined);
   const ky = Object.keys(y).filter((k) => y[k] !== undefined);
   return kx.length === ky.length && kx.every((k) => Object.hasOwn(y, k) && jsonEqual(x[k], y[k]));
+}
+
+/** A commit without `kernelVersion`, which is outside every hash (since 0.13). */
+function withoutKernelVersion(commit: unknown): unknown {
+  if (!isPlainObject(commit)) return commit;
+  const { kernelVersion: _, ...rest } = commit;
+  return rest;
+}
+
+/**
+ * The kernels this verifier replays with, by record format (hashing-spec.md, section
+ * 9.2). Empty when `wasm` is from before formats: then it verifies only bundles of its
+ * own exact release, as up to 0.12.0.
+ */
+function kernelsByFormat(wasm: WasmBindings, referenceKernels: WasmBindings[]): Map<string, WasmBindings> {
+  const out = new Map<string, WasmBindings>();
+  for (const k of [wasm, ...referenceKernels]) {
+    const f = k.recordFormat?.();
+    if (typeof f === "string" && !out.has(f)) out.set(f, k);
+  }
+  return out;
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -118,26 +140,32 @@ function checkPureJsHashes(
 export async function verifyBundleWith(
   bundleInput: unknown,
   wasm: WasmBindings,
-  options: AnchorOptions & PersonOptions = {}
+  options: AnchorOptions & PersonOptions & ReferenceOptions & { referenceKernels?: WasmBindings[] } = {}
 ): Promise<VerifyReport> {
-  const integrity = await verifyIntegrity(bundleInput, wasm);
+  const integrity = await verifyIntegrity(bundleInput, wasm, options.referenceKernels ?? []);
   const bundle = isPlainObject(bundleInput) ? bundleInput : {};
   const anchors = await evaluateAnchors(bundle, options);
   const people = await evaluatePeople(bundle, options);
+  const references = await evaluateReferences(bundle, options);
   return {
     ...integrity,
-    ok: integrity.integrityOk && anchors.ok && people.ok,
+    ok: integrity.integrityOk && anchors.ok && people.ok && references.ok,
     anchors,
     people,
+    references,
   };
 }
 
 /** Integrity only: replay and independent hashing, exactly as before anchors existed. */
 async function verifyIntegrity(
   bundleInput: unknown,
-  wasm: WasmBindings
-): Promise<Omit<VerifyReport, "ok" | "anchors" | "people">> {
+  wasm: WasmBindings,
+  referenceKernels: WasmBindings[]
+): Promise<Omit<VerifyReport, "ok" | "anchors" | "people" | "references">> {
   const verifierKernelVersion = wasm.kernelVersion();
+  const kernels = kernelsByFormat(wasm, referenceKernels);
+  const verifierRecordFormats = [...kernels.keys()];
+  const recordFormats: string[] = [];
   const errors: VerificationFailure[] = [];
 
   if (!isPlainObject(bundleInput)) {
@@ -150,6 +178,8 @@ async function verifyIntegrity(
       bundleFormat: null,
       bundleKernelVersion: null,
       verifierKernelVersion,
+      verifierRecordFormats,
+      recordFormats,
       flowsChecked: 0,
       sessionsChecked: 0,
       totalStepsVerified: 0,
@@ -189,11 +219,13 @@ async function verifyIntegrity(
     });
   }
 
-  if (bundleKernelVersion !== verifierKernelVersion) {
+  // A kernel from before formats replays only its own release's bundles, as up to 0.12.0.
+  // Since 0.13 the bundle's kernelVersion is information only: steps are accepted by format.
+  if (kernels.size === 0 && bundleKernelVersion !== verifierKernelVersion) {
     errors.push({
       scope: "bundle",
       field: "kernelVersion",
-      message: `Bundle was recorded with kernel '${String(bundleKernelVersion)}' but this verifier runs kernel '${verifierKernelVersion}'. Replay needs the same kernel version; use a matching @mowaos/verify release or pass --wasm.`,
+      message: `Bundle was recorded with kernel '${String(bundleKernelVersion)}' but this verifier runs kernel '${verifierKernelVersion}', which is from before record formats. Replay needs the same kernel version; use a matching @mowaos/verify release or pass --wasm.`,
     });
   }
 
@@ -203,6 +235,8 @@ async function verifyIntegrity(
       bundleFormat,
       bundleKernelVersion,
       verifierKernelVersion,
+      verifierRecordFormats,
+      recordFormats,
       flowsChecked: 0,
       sessionsChecked: 0,
       totalStepsVerified: 0,
@@ -212,6 +246,35 @@ async function verifyIntegrity(
   }
 
   const bundle = bundleInput as unknown as VerificationBundle;
+
+  /**
+   * The kernel that replays a step: the reference kernel of its record format. Null, with
+   * the reason, when the step has no format this verifier supports.
+   */
+  const kernelFor = (format: unknown): { kernel: WasmBindings } | { problem: string } => {
+    if (kernels.size === 0) return { kernel: wasm };
+    if (typeof format !== "string") {
+      return {
+        problem: `The step has no record format: it was recorded by kernel 0.12.0 or earlier (bundle kernelVersion '${String(bundleKernelVersion)}'). Verify it with the @mowaos/verify release that recorded it.`,
+      };
+    }
+    const k = kernels.get(format);
+    if (!k) return { problem: `Record format '${format}' is not one this verifier supports (${verifierRecordFormats.join(", ")}).` };
+    return { kernel: k };
+  };
+
+  // Each flow is checked by the kernel of the first step that uses it, since a format
+  // fixes the flow rules too (identifiers, for example).
+  const flowKernel = new Map<string, WasmBindings>();
+  for (const entry of bundle.sessions) {
+    if (!isPlainObject(entry) || !Array.isArray(entry.steps)) continue;
+    for (const step of entry.steps) {
+      if (!isPlainObject(step) || !isPlainObject(step.commit) || !isPlainObject(step.commit.newSession)) continue;
+      const hash = step.commit.newSession.flowHash;
+      const pick = kernelFor(isPlainObject(step.commit.audit) ? step.commit.audit.format : undefined);
+      if (typeof hash === "string" && !flowKernel.has(hash) && "kernel" in pick) flowKernel.set(hash, pick.kernel);
+    }
+  }
 
   // 1. Validate all flows via both WASM loadFlowJson and pure-JS flowHashOf.
   let flowsChecked = 0;
@@ -226,7 +289,7 @@ async function verifyIntegrity(
       continue;
     }
 
-    const loadRes = JSON.parse(wasm.loadFlowJson(JSON.stringify(flowDef))) as {
+    const loadRes = JSON.parse((flowKernel.get(flowHash) ?? wasm).loadFlowJson(JSON.stringify(flowDef))) as {
       status: string;
       flowHash?: string;
       errors?: unknown[];
@@ -365,7 +428,27 @@ async function verifyIntegrity(
         break;
       }
 
-      // Engine 1: WASM replay
+      // The step's record format picks its reference kernel (hashing-spec.md, 9.2).
+      const stepFormat = step.commit.audit.format;
+      const pick = kernelFor(stepFormat);
+      if ("problem" in pick) {
+        errors.push({ scope: "step", sessionId, stepIndex: i, version: i, field: "audit.format", message: pick.problem });
+        break;
+      }
+      if (typeof stepFormat === "string" && !recordFormats.includes(stepFormat)) recordFormats.push(stepFormat);
+      if (kernels.size > 0 && step.commit.newSession.format !== stepFormat) {
+        errors.push({
+          scope: "step",
+          sessionId,
+          stepIndex: i,
+          version: i,
+          field: "newSession.format",
+          message: `Session format '${String(step.commit.newSession.format)}' differs from the audit record's '${String(stepFormat)}'.`,
+        });
+      }
+      const kernel = pick.kernel;
+
+      // Engine 1: WASM replay with the format's reference kernel
       const replayFlow = asReplayable(flow);
       const reqJson =
         step.call === "start"
@@ -385,8 +468,8 @@ async function verifyIntegrity(
 
       const wasmRaw =
         step.call === "start"
-          ? wasm.startJson(reqJson)
-          : wasm.advanceJson(reqJson);
+          ? kernel.startJson(reqJson)
+          : kernel.advanceJson(reqJson);
       const wasmOut = JSON.parse(wasmRaw) as {
         status: string;
         commit?: BundleStep["commit"];
@@ -405,7 +488,13 @@ async function verifyIntegrity(
         break;
       }
 
-      if (!jsonEqual(wasmOut.commit, step.commit)) {
+      // Every release of a format must give the reference kernel's commit, apart from
+      // kernelVersion, which is outside every hash (since 0.13).
+      const same =
+        kernels.size === 0
+          ? jsonEqual(wasmOut.commit, step.commit)
+          : jsonEqual(withoutKernelVersion(wasmOut.commit), withoutKernelVersion(step.commit));
+      if (!same) {
         errors.push({
           scope: "step",
           sessionId,
@@ -447,6 +536,8 @@ async function verifyIntegrity(
     bundleFormat,
     bundleKernelVersion,
     verifierKernelVersion,
+    verifierRecordFormats,
+    recordFormats,
     flowsChecked,
     sessionsChecked: bundle.sessions.length,
     totalStepsVerified,

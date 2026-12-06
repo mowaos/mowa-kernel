@@ -1,8 +1,8 @@
 // Checks docs/hashing-spec.md against docs/vectors/*.json in two ways:
 //  1. Independent: recompute every hash from the spec's rules in plain JavaScript,
 //     with no kernel code, and compare with the recorded outputs.
-//  2. Regression: run the built kernel on the recorded inputs and compare the
-//     hashes that do not depend on the kernel version.
+//  2. Regression: run the built kernel on the recorded inputs. Within a record format
+//     every release must reproduce the whole commit, apart from kernelVersion.
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -31,7 +31,7 @@ test("spec: advance hashes recompute without the kernel", () => {
   assert.equal(outputs.advance.audit.prevResultHash, outputs.start.audit.resultHash, "hash chain link");
 });
 
-test("regression: the built kernel reproduces the vector's version-independent hashes", () => {
+test("regression: the built kernel reproduces the vector's commits exactly", () => {
   const pkgDir = process.env.MOWA_WASM_PKG ?? new URL("../pkg/", import.meta.url).pathname;
   const kernel = require(`${pkgDir}/mowa_wasm.js`);
   const call = (fn, req) => JSON.parse(fn(JSON.stringify(req)));
@@ -46,15 +46,17 @@ test("regression: the built kernel reproduces the vector's version-independent h
     assert.equal(got.dedupKey, want.dedupKey, "dedupKey");
     assert.deepEqual(got.outbox, want.outbox, "outbox");
     assert.equal(resultHashOf(got), got.audit.resultHash, "resultHash is self-consistent");
-    // When the vector was produced by this kernel version, the whole commit must match.
-    if (want.audit.kernelVersion === kernel.kernelVersion()) {
-      for (const key of Object.keys(want)) assert.deepEqual(got[key], want[key], key);
-    }
+    // kernelVersion is outside every hash (hashing-spec.md, 9.2), and the vector leaves it out.
+    assert.equal(got.kernelVersion, kernel.kernelVersion(), "commit.kernelVersion");
+    const { kernelVersion: _, ...rest } = got;
+    assert.deepEqual(rest, want, "whole commit");
   }
 });
 
-test("the vector was produced by the current kernel version", () => {
+test("the vector is for this kernel's record format", () => {
   const pkgDir = process.env.MOWA_WASM_PKG ?? new URL("../pkg/", import.meta.url).pathname;
   const kernel = require(`${pkgDir}/mowa_wasm.js`);
-  assert.equal(outputs.start.audit.kernelVersion, kernel.kernelVersion(), "regenerate docs/vectors on a version bump");
+  assert.equal(vector.format, kernel.recordFormat(), "a new record format adds a new vector set");
+  assert.equal(outputs.start.audit.format, vector.format);
+  assert.equal(outputs.advance.newSession.format, vector.format);
 });

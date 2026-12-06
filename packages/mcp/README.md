@@ -89,7 +89,8 @@ only the stdio pipe. `serve` refuses (since 0.12.0) when started by the same OS 
 when the launching user, group or others can change the database, facts file or people
 file, unless you pass `--allow-same-user`, and
 each decision records the facts file's SHA-256
-(`contextRefs.factsFile`), so an edited facts file shows in the record.
+(`contextRefs["mowa.facts"]`, as `file:<sha256>`; before 0.13, `factsFile`), so an edited
+facts file shows in the record.
 
 ## Anchors (since 0.7.0)
 

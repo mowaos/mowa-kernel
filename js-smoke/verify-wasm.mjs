@@ -72,7 +72,7 @@ const ctx = { asOf: 50, contextRefs: { policyVer: "1.0" } };
 const factsValid = { facts: { "doc:verified": "TRUE" } };
 
 test("1. exports inspection: all required WASM boundaries exist", () => {
-  const exports = ["startJson", "advanceJson", "dedupKeyJson", "kernelVersion", "loadFlowJson"];
+  const exports = ["startJson", "advanceJson", "dedupKeyJson", "kernelVersion", "recordFormat", "loadFlowJson"];
   for (const exp of exports) {
     assert.equal(typeof kernel[exp], "function", `Missing export: ${exp}`);
   }
@@ -200,7 +200,7 @@ test("6. benchmark: flowHandle avoids re-parsing & hashing overhead", () => {
 test("7. fault injection & instance survivability", () => {
   // Missing flow handle
   const badHandle = call(kernel.advanceJson, {
-    session: { id: "S", caseId: "C", workflowId: "W", workflowVersion: "1", flowHash: "H", state: "A", variables: {}, version: 1, createdAt: 0, updatedAt: 0 },
+    session: { id: "S", format: kernel.recordFormat(), caseId: "C", workflowId: "W", workflowVersion: "1", flowHash: "H", state: "A", variables: {}, version: 1, createdAt: 0, updatedAt: 0 },
     event: event("E"),
     flow: "nonexistent_flow_handle_xyz",
     facts: {},

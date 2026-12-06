@@ -10,6 +10,7 @@
  * silently dropping them.
  */
 
+import { contextRefProblem, isIdentifier } from "./context-refs.js";
 import type {
   CanonicalEvent,
   DecisionContext,
@@ -27,6 +28,12 @@ export class ValidationError extends Error {
 function assertString(val: unknown, path: string): asserts val is string {
   if (typeof val !== "string" || val.length === 0) {
     throw new ValidationError(path, "expected non-empty string");
+  }
+}
+
+function assertIdentifier(val: unknown, path: string): asserts val is string {
+  if (!isIdentifier(val)) {
+    throw new ValidationError(path, "breaks the identifier rule ^[A-Za-z0-9._:\\-]{1,128}$");
   }
 }
 
@@ -76,6 +83,12 @@ export function validateCanonicalEvent(raw: unknown): CanonicalEvent {
     assertInteger(input.effectiveAt, "event.effectiveAt");
   }
 
+  // The identifier rule (kernel-spec.md, section 2.1; since 0.13). The kernel refuses
+  // these too; the host refuses them first, with the path.
+  assertIdentifier(input.type, "event.type");
+  assertIdentifier(input.actor.type, "event.actor.type");
+  assertIdentifier(input.actor.id, "event.actor.id");
+
   assertObject(input.payload ?? {}, "event.payload");
 
   return input as unknown as CanonicalEvent;
@@ -91,6 +104,9 @@ export function validateDecisionContext(raw: unknown): DecisionContext {
   for (const [k, v] of Object.entries(refs)) {
     assertString(k, `context.contextRefs.${k}`);
     assertString(v, `context.contextRefs.${k}`);
+    // Reserved `mowa.*` names (context-refs.md; since 0.13).
+    const problem = contextRefProblem(k, v);
+    if (problem) throw new ValidationError(`context.contextRefs.${k}`, problem);
   }
 
   return {

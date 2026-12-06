@@ -11,7 +11,8 @@ It verifies exported decision histories using **two independent paths**:
 
 A PASS proves that every recorded decision follows from its recorded inputs, and that no record in the bundle was changed after it was written.
 
-- **Same kernel version.** Replay needs the kernel version the bundle was recorded with. A bundle from another version fails with a `kernelVersion` error; use the matching `@mowaos/verify` release, or pass `--wasm`. For example, a bundle with `"kernelVersion": "0.5.0"` verifies with `npx @mowaos/verify@0.5.0 bundle.json`.
+- **Same record format.** Since 0.13 each step names its record format (`mowa.record/1-draft.1` in 0.13), and the verifier replays it with that format's reference kernel. Any later verifier that supports the format accepts the bundle; `kernelVersion` is information only. A step of a format the verifier does not support fails with an `audit.format` error.
+- **Bundles from 0.12.0 and earlier** have no record format. Replay needs the exact kernel version they were recorded with: a bundle with `"kernelVersion": "0.5.0"` verifies with `npx @mowaos/verify@0.5.0 bundle.json` (or pass that release's kernel with `--wasm`).
 - **Lifecycle changes are fine.** `status`, `effectiveFrom` and `effectiveTo` are not part of `flowHash`, so a flow deprecated after its sessions ran still verifies.
 - **The top line says which.** Since 0.10.1 it reads `PASS (internal consistency only)` when no step is covered by a trusted anchor, `PASS (anchored in part)` when some are, and plain `PASS` only when every step is.
 - **Who acted needs signatures.** A step's actor is as the host recorded it, unless the person signed the step and you check it with `--people` (below).
@@ -22,7 +23,7 @@ A PASS proves that every recorded decision follows from its recorded inputs, and
 An anchor proves that an issuer was shown a session's history up to one step, no later than a given time ([docs/anchoring.md](https://github.com/mowaos/mowa-kernel/blob/main/docs/anchoring.md)). A bundle that was cut short below an anchor, or rebuilt, fails it. Anchoring is reported **separately** from integrity:
 
 ```
-PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (kernel 0.12.0).
+PASS (anchored in part): 1 session(s), 7 step(s), 1 flow(s) verified (record format mowa.record/1-draft.1, kernel 0.13.0).
   Steps not covered by a trusted anchor show internal consistency only.
   - case-alpha: 7 steps (v6, resultHash …)
 ANCHORED
@@ -60,6 +61,22 @@ npx @mowaos/verify bundle.json --people people.keys --require-person-signatures
 
 The report adds a line: `PEOPLE SIGNED`, `PEOPLE UNSIGNED`, `PEOPLE NOT CHECKED` or `PEOPLE FAIL`. A signature by a key you did not give is not evidence, and not a failure; a signature by a trusted key that does not verify fails the bundle.
 
+**Keys name their algorithm** (since 0.13): `person:alice=ed25519:<base64 key>`. Without an algorithm a key is Ed25519, so files written before 0.13 read the same. An algorithm this verifier does not know is a usage error (exit code 2). The same applies to `--trust` and `--systems`.
+
+## Reserved context references (since 0.13)
+
+Names in a step's `contextRefs` that start with `mowa.` are reserved, with fixed value grammars ([docs/context-refs.md](https://github.com/mowaos/mowa-kernel/blob/main/docs/context-refs.md)): the policy in force (`mowa.policy`), where the facts came from (`mowa.facts`), fact provenance and signatures (`mowa.fact.<name>`), what triggered a `SYSTEM` step (`mowa.trigger`) and how the actor was authenticated (`mowa.auth`). The verifier checks every one:
+
+```bash
+# Trust a fact source's key: one <source>=<key> per line, or repeat --systems system:ocr=<key>
+npx @mowaos/verify bundle.json --systems systems.keys
+
+# Fail unless every fact from a source in --systems carries a valid signature
+npx @mowaos/verify bundle.json --systems systems.keys --require-fact-signatures
+```
+
+A malformed reserved name, a policy document in `contextData` that does not hash to its name, or a fact signature that does not verify gives `REFERENCES FAIL`. A `SYSTEM` step without `mowa.policy` or `mowa.trigger` gives `REFERENCES FLAGGED`, which does not fail the bundle. The report lists `SYSTEM` steps by trigger and policies named but not supplied.
+
 ## CLI Usage
 
 ```bash
@@ -79,7 +96,7 @@ npx @mowaos/verify bundle.json --wasm ./path/to/mowa_wasm.js
 ### Exit Codes
 
 - `0` — All flows, sessions, steps, chain links, and hashes verified, no anchor failed, and any anchor requirement is met.
-- `1` — Verification failed (reports exact `sessionId`, step `version`, and mismatch), an anchor or a person signature failed, or a required anchor or signature is missing.
+- `1` — Verification failed (reports exact `sessionId`, step `version`, and mismatch), an anchor, a person signature, a reserved reference or a fact signature failed, or a required anchor or signature is missing.
 - `2` — Invalid CLI arguments, unreadable file, or malformed bundle JSON.
 
 ## Programmatic Usage

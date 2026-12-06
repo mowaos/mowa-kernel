@@ -297,12 +297,60 @@ describe("@mowaos/verify", () => {
     assert.ok(report.errors.some((e) => e.scope === "bundle" && e.field === "sessions"));
   });
 
-  it("13. rejects a bundle recorded with a different kernel version", async () => {
+  it("13. accepts steps by record format: kernelVersion is information only (since 0.13)", async () => {
     const bundle = clone(await buildSampleBundle());
+    const format = wasmPkg.recordFormat();
+    // Another release of the same format: a later patch, say. Nothing in any hash changes.
     bundle.kernelVersion = "9.9.9";
-    const report = await verifyBundle(bundle);
+    for (const step of bundle.sessions[0].steps) step.commit.kernelVersion = "9.9.9";
+    let report = await verifyBundle(bundle);
+    assert.equal(report.ok, true, JSON.stringify(report.errors));
+    assert.deepEqual(report.recordFormats, [format]);
+    assert.deepEqual(report.verifierRecordFormats, [format]);
+
+    // A format this verifier has no reference kernel for is refused, step by step.
+    const other = clone(bundle);
+    other.sessions[0].steps[0].commit.audit.format = "mowa.record/9";
+    report = await verifyBundle(other);
+    assert.equal(report.ok, false);
+    assert.ok(report.errors.some((e) => e.field === "audit.format" && /not one this verifier supports/.test(e.message)));
+
+    // A step from before formats (0.12.0 or earlier) points to the release that recorded it.
+    const legacy = clone(bundle);
+    delete legacy.sessions[0].steps[0].commit.audit.format;
+    report = await verifyBundle(legacy);
+    assert.equal(report.ok, false);
+    assert.ok(report.errors.some((e) => e.field === "audit.format" && /0\.12\.0 or earlier/.test(e.message)));
+
+    // Session and audit record must name the same format.
+    const split = clone(bundle);
+    split.sessions[0].steps[0].commit.newSession.format = "mowa.record/1-draft.0";
+    report = await verifyBundle(split);
+    assert.equal(report.ok, false);
+
+    // A kernel from before formats (passed with --wasm) keeps the exact-version rule.
+    const { recordFormat: _, ...preFormat } = wasmPkg;
+    report = await verifyBundle(bundle, { wasm: preFormat });
     assert.equal(report.ok, false);
     assert.ok(report.errors.some((e) => e.scope === "bundle" && e.field === "kernelVersion"));
+  });
+
+  it("13b. replays each format with its own reference kernel", async () => {
+    const bundle = clone(await buildSampleBundle());
+    let calls = 0;
+    const reference = {
+      ...wasmPkg,
+      recordFormat: () => "mowa.record/1-draft.0",
+      startJson: (r) => ((calls += 1), wasmPkg.startJson(r)),
+      advanceJson: (r) => ((calls += 1), wasmPkg.advanceJson(r)),
+      loadFlowJson: (r) => wasmPkg.loadFlowJson(r),
+      kernelVersion: () => "0.0.0-ref",
+    };
+    // The bundle's own format replays on the main kernel: the reference is not called.
+    const report = await verifyBundle(bundle, { wasm: wasmPkg, referenceKernels: [reference] });
+    assert.equal(report.ok, true, JSON.stringify(report.errors));
+    assert.equal(calls, 0);
+    assert.deepEqual(report.verifierRecordFormats, [wasmPkg.recordFormat(), "mowa.record/1-draft.0"]);
   });
 
   it("14. rejects a session listed twice", async () => {

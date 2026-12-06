@@ -30,6 +30,8 @@ export interface CanonicalEvent {
 
 export interface WorkflowSession {
   id: string;
+  /** Record format the session was started under, e.g. `"mowa.record/1-draft.1"` (since 0.13). */
+  format: string;
   caseId: string;
   workflowId: string;
   workflowVersion: string;
@@ -71,7 +73,8 @@ export interface TransitionAudit {
   workflowId: string;
   workflowVersion: string;
   flowHash: string;
-  kernelVersion: string;
+  /** Record format, equal to the session's. Covered by `resultHash` (since 0.13). */
+  format: string;
   decisionHash: string;
   contextRefs: Record<string, string>;
   factsHash: string;
@@ -85,6 +88,8 @@ export interface Commit {
   newSession: WorkflowSession;
   expectedSessionVersion: number | null;
   audit: TransitionAudit;
+  /** The kernel release that made the commit. Outside every hash (since 0.13; before, in the audit record). */
+  kernelVersion: string;
   dedupKey: string;
   outbox: SideEffect[];
 }
@@ -130,7 +135,7 @@ export type KernelResponse =
   | { status: "KERNEL_ERROR"; error: KernelError }
   | { status: "FLOW_INVALID"; errors: unknown[] }
   | { status: "FLOW_HANDLE_NOT_FOUND"; handle: string }
-  | { status: "BAD_REQUEST"; reason: string };
+  | { status: "BAD_REQUEST"; reason: string; field?: string; value?: string };
 
 export type LoadFlowResponse =
   | { status: "OK"; flowHandle: string; flowHash: string }
@@ -139,7 +144,7 @@ export type LoadFlowResponse =
 
 export type DedupResponse =
   | { status: "OK"; dedupKey: string; intentHash: string }
-  | { status: "BAD_REQUEST"; reason: string };
+  | { status: "BAD_REQUEST"; reason: string; field?: string; value?: string };
 
 // Storage Models
 export type OutboxStatus =
@@ -206,7 +211,11 @@ export interface CommitRecord {
  */
 export interface VerificationBundle {
   format: "mowa.verification-bundle/1";
-  /** Version of the kernel that exported the bundle. Each step's own version is in `commit.audit.kernelVersion`. */
+  /**
+   * Version of the kernel that exported the bundle. Information only: verifiers accept
+   * steps by `commit.audit.format` (since 0.13). Each step's own release is in
+   * `commit.kernelVersion`.
+   */
   kernelVersion: string;
   /** Every flow the sessions use, keyed by flow hash. */
   flows: Record<string, FlowDefinition>;
@@ -301,6 +310,26 @@ export class IdempotencyConflictError extends Error {
       `Idempotency key '${dedupKey}' was previously committed with intent '${existingIntentHash}', conflicting with incoming intent '${incomingIntentHash}'.`
     );
     this.name = "IdempotencyConflictError";
+  }
+}
+
+/**
+ * No kernel of the session's record format is loaded (docs/host-contract.md, section 6.2).
+ * `sessionFormat` is null for a session written by kernel 0.12.0 or earlier, which
+ * finishes on the release that started it.
+ */
+export class UnsupportedFormatError extends Error {
+  constructor(
+    public readonly sessionId: string,
+    public readonly sessionFormat: string | null,
+    public readonly loadedFormats: string[]
+  ) {
+    super(
+      sessionFormat === null
+        ? `Session '${sessionId}' has no record format: it was started by kernel 0.12.0 or earlier and finishes on that release.`
+        : `Session '${sessionId}' has record format '${sessionFormat}', and no kernel of that format is loaded (loaded: ${loadedFormats.join(", ")}).`
+    );
+    this.name = "UnsupportedFormatError";
   }
 }
 

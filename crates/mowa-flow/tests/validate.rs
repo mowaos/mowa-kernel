@@ -298,3 +298,87 @@ fn guard_rejects_unknown_fields() {
         serde_json::from_str(r#"{"op":"status_is","target":"a","status":"B"}"#);
     assert!(ok.is_ok());
 }
+
+fn bad_ids(errs: &[FlowError]) -> Vec<(String, String)> {
+    errs.iter()
+        .filter_map(|e| match e {
+            FlowError::BadIdentifier { field, value } => Some((field.clone(), value.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn identifier_rule_matches_the_spec_pattern() {
+    use mowa_flow::is_identifier;
+    for ok in [
+        "a",
+        "A-z_0.9:x",
+        "doc:invoice",
+        "SESSION_INITIALIZED",
+        &"x".repeat(128),
+    ] {
+        assert!(is_identifier(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        " ",
+        "a b",
+        "é",
+        "a/b",
+        "a\u{0}",
+        "Ａ",
+        "a+b",
+        &"x".repeat(129),
+    ] {
+        assert!(!is_identifier(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn bad_identifiers_are_reported_once_per_field_and_value() {
+    let mut f = serde_json::to_value(flow(
+        "A",
+        vec![
+            node("A", false, &[("go on", "B"), ("x", "B")]),
+            node("B", true, &[]),
+        ],
+    ))
+    .unwrap();
+    f["id"] = json!("my flow");
+    f["version"] = json!("");
+    f["startActors"] = json!(["SYSTEM", "Agent Smith", " "]);
+    f["declaredFacts"]["café"] = json!(["OK", "not ok", ""]);
+    f["nodes"]["A"]["onEnter"] = json!([{"kind": "send mail"}, {"kind": "send mail"}]);
+    f["nodes"]["A"]["transitions"]["x"]["allowedActors"] = json!(["a b", ""]);
+    f["nodes"]["A"]["transitions"]["x"]["guard"] =
+        json!({"op": "none_with_status", "prefix": "doc /", "status": "PENDING"});
+    let def: FlowDefinition = serde_json::from_value(f).unwrap();
+    let errs = ValidatedFlow::new(def).unwrap_err();
+    let got = bad_ids(&errs);
+    let want: Vec<(String, String)> = [
+        ("allowedActors", "a b"),
+        ("event", "go on"),
+        ("fact", "café"),
+        ("id", "my flow"),
+        ("kind", "send mail"),
+        ("prefix", "doc /"),
+        ("startActors", "Agent Smith"),
+        ("status", "not ok"),
+        ("version", ""),
+    ]
+    .iter()
+    .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+    .collect();
+    assert_eq!(got, want);
+    // Empty or blank entries are left to their EMPTY_ codes, never both.
+    assert!(has(&errs, |e| matches!(e, FlowError::EmptyStartActor)));
+    assert!(has(&errs, |e| matches!(
+        e,
+        FlowError::EmptyAllowedActor { .. }
+    )));
+    assert!(has(&errs, |e| matches!(
+        e,
+        FlowError::EmptyFactStatus { .. }
+    )));
+}

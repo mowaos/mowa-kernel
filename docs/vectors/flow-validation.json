@@ -1030,6 +1030,114 @@
       "expect": {
         "status": "BAD_REQUEST"
       }
+    },
+    {
+      "name": "a flow id with a space breaks the identifier rule",
+      "spec": "flow-spec.md#2-document",
+      "patch": {
+        "id": "example review"
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_IDENTIFIER"
+        ]
+      }
+    },
+    {
+      "name": "a non-ASCII fact name breaks the identifier rule",
+      "spec": "flow-spec.md#2-document",
+      "patch": {
+        "declaredFacts": {
+          "doc:reçu": [
+            "VERIFIED"
+          ]
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_IDENTIFIER"
+        ]
+      }
+    },
+    {
+      "name": "an identifier of 129 characters breaks the rule",
+      "spec": "flow-spec.md#2-document",
+      "patch": {
+        "version": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_IDENTIFIER"
+        ]
+      }
+    },
+    {
+      "name": "an effect kind with a space breaks the identifier rule",
+      "spec": "flow-spec.md#2-document",
+      "patch": {
+        "nodes": {
+          "submitted": {
+            "onEnter": [
+              {
+                "kind": "send mail"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_IDENTIFIER"
+        ]
+      }
+    },
+    {
+      "name": "an empty start actor is EMPTY_START_ACTOR only, never also BAD_IDENTIFIER",
+      "spec": "flow-spec.md#9-validation",
+      "patch": {
+        "startActors": [
+          "SYSTEM",
+          ""
+        ]
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "EMPTY_START_ACTOR"
+        ]
+      }
+    },
+    {
+      "name": "the same bad identifier twice is reported once",
+      "spec": "flow-spec.md#9-validation",
+      "patch": {
+        "startActors": [
+          "SYSTEM",
+          "Back Office"
+        ],
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "withdraw": {
+                "allowedActors": [
+                  "Back Office"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_IDENTIFIER",
+          "BAD_IDENTIFIER"
+        ]
+      }
     }
   ]
 }

@@ -3,6 +3,7 @@ import init, {
   dedupKeyJson,
   kernelVersion,
   loadFlowJson,
+  recordFormat,
   startJson,
 } from "../wasm/mowa_wasm.web.js";
 
@@ -16,6 +17,7 @@ const kernel: MowaKernel = Object.freeze({
   advanceJson,
   dedupKeyJson,
   kernelVersion,
+  recordFormat,
 });
 
 let ready: Promise<MowaKernel> | undefined;

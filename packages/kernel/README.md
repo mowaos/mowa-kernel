@@ -10,10 +10,11 @@ npm install @mowaos/kernel
 import { loadKernel } from "@mowaos/kernel";
 
 const kernel = await loadKernel();
-kernel.kernelVersion(); // "0.12.0"
+kernel.kernelVersion(); // "0.13.0"
+kernel.recordFormat(); // "mowa.record/1-draft.1"
 ```
 
-`loadKernel()` returns the kernel's JSON boundary: `loadFlowJson`, `startJson`, `advanceJson`, `dedupKeyJson` and `kernelVersion`. Each call takes and returns a JSON string, as described in the [kernel specification](https://github.com/mowaos/mowa-kernel/blob/main/docs/kernel-spec.md) and [host contract](https://github.com/mowaos/mowa-kernel/blob/main/docs/host-contract.md). The first call loads the binary; later calls return the same instance.
+`loadKernel()` returns the kernel's JSON boundary: `loadFlowJson`, `startJson`, `advanceJson`, `dedupKeyJson`, `kernelVersion` and `recordFormat` (since 0.13). Each call takes and returns a JSON string, as described in the [kernel specification](https://github.com/mowaos/mowa-kernel/blob/main/docs/kernel-spec.md) and [host contract](https://github.com/mowaos/mowa-kernel/blob/main/docs/host-contract.md). The first call loads the binary; later calls return the same instance.
 
 ## Where it runs
 

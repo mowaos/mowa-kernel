@@ -187,7 +187,7 @@ host SHOULD be able to export everything about a case as one JSON document:
 ```json
 {
   "format": "mowa.verification-bundle/1",
-  "kernelVersion": "0.12.0",
+  "kernelVersion": "0.13.0",
   "flows": { "<flowHash>": { "…": "flow definition" } },
   "sessions": [
     {
@@ -319,7 +319,8 @@ not, and give the agent only the stdio pipe. Since 0.10.0, `mowa-mcp` also:
   the bar; it does not prove a person (a pseudo-terminal passes it). What proves a person
   is their signature, checked by a verifier holding their key (person-signatures.md);
 - records in each decision the SHA-256 of the facts file it read
-  (`contextRefs.factsFile`), so an edited facts file shows in the record;
+  (`mowa.facts`, as `file:<sha256>`, context-refs.md, section 4), so an edited facts file
+  shows in the record;
 - reduces a client's self-declared name to `A-Z a-z 0-9 . _ -` before it becomes part of
   the actor id, and escapes control characters in what the commands print.
 

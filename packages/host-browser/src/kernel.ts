@@ -22,6 +22,8 @@ export interface WasmKernelModule {
   dedupKeyJson(req: string): string;
   loadFlowJson(flow: string): string;
   kernelVersion(): string;
+  /** Since 0.13. A kernel without it writes no format (0.12.0 or earlier). */
+  recordFormat?(): string;
 }
 
 export class KernelExecutionError extends Error {
@@ -39,6 +41,11 @@ export class WasmKernelBridge {
 
   getVersion(): string {
     return this.wasm.kernelVersion();
+  }
+
+  /** The record format this kernel writes, or null for a kernel from before formats (0.12.0 or earlier). */
+  getRecordFormat(): string | null {
+    return this.wasm.recordFormat?.() ?? null;
   }
 
   loadFlow(flow: FlowDefinition): { flowHandle: string; flowHash: string } {

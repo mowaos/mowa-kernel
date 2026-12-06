@@ -5,6 +5,7 @@
  * small-order keys and R values, S >= L) are rejected here first, so the result never
  * depends on how strict the runtime is.
  */
+import { checkSignature, readKey, type KeyMaterial } from "./keys.js";
 import { canon } from "./spec-hash.js";
 
 export const ANCHOR_TYPE = "mowa.anchor/1";
@@ -29,12 +30,8 @@ export class AnchorCheckError extends Error {
 }
 
 /** A key the verifier trusts for one log. Never taken from the bundle. */
-export interface TrustedKey {
+export interface TrustedKey extends KeyMaterial {
   origin: string;
-  /** Raw 32-byte Ed25519 public key. */
-  publicKey: Uint8Array;
-  /** Lowercase hex SHA-256 of `publicKey`. */
-  keyId: string;
 }
 
 export interface AnchorCheckpoint {
@@ -88,14 +85,6 @@ export function toHex(bytes: Uint8Array): string {
 function fromHex(hex: string): Uint8Array {
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i += 1) out[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
-  return out;
-}
-
-function fromBase64(text: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 !== 0) return null;
-  const bin = atob(text);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
   return out;
 }
 
@@ -241,16 +230,13 @@ export function publicKeyProblem(raw: Uint8Array): string | null {
 }
 
 /**
- * Trust `publicKey` (base64, raw 32 bytes) for checkpoints of `origin`. Throws for
- * keys that must never be trusted: wrong length, non-canonical, or of small order.
+ * Trust `publicKey` (`[<algorithm>:]<base64>`, Ed25519 when no algorithm is named) for
+ * checkpoints of `origin`. Throws for unknown algorithms and for keys that must never be
+ * trusted: wrong length, non-canonical, or of small order.
  */
 export async function trustedKey(origin: string, publicKey: string): Promise<TrustedKey> {
-  const raw = fromBase64(publicKey);
   if (!origin) throw new Error("A trusted key needs an origin (the log it is trusted for).");
-  if (!raw || raw.length !== 32) throw new Error(`Trusted key for '${origin}' is not a base64 32-byte Ed25519 key.`);
-  const problem = publicKeyProblem(raw);
-  if (problem) throw new Error(`Refusing to trust the key for '${origin}': ${problem}.`);
-  return { origin, publicKey: raw, keyId: toHex(await sha256(raw)) };
+  return { origin, ...(await readKey(origin, publicKey)) };
 }
 
 /** Strict Ed25519 verification: canonical S < L, canonical R not of small order. */
@@ -263,9 +249,6 @@ export async function verifyEd25519(publicKey: Uint8Array, message: Uint8Array, 
   const k = await subtle().importKey("raw", publicKey, { name: "Ed25519" }, false, ["verify"]);
   return subtle().verify({ name: "Ed25519" }, k, signature, message);
 }
-
-const verifySignature = (key: TrustedKey, message: Uint8Array, signature: Uint8Array) =>
-  verifyEd25519(key.publicKey, message, signature);
 
 // ---- the anchor checks, in the order of docs/anchoring.md, section 6 ---------------
 
@@ -312,8 +295,7 @@ export async function checkAnchor(anchor: Anchor, trust: TrustedKey[]): Promise<
   for (const s of anchor.signatures) {
     const key = trust.find((t) => t.keyId === s.keyId && t.origin === cp.origin);
     if (!key) continue;
-    const sig = fromBase64(s.signature);
-    if (!sig || !(await verifySignature(key, message, sig))) {
+    if ((await checkSignature(key, message, s.signature)) !== "VALID") {
       throw new AnchorCheckError("SIGNATURE_INVALID", `Signature by trusted key ${s.keyId.slice(0, 8)}… does not verify.`);
     }
     signers.push(s.keyId);

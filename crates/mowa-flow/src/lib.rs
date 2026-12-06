@@ -22,6 +22,18 @@ pub const MAX_GUARD_DEPTH: usize = 16;
 pub const ACTOR_SYSTEM: &str = "SYSTEM";
 pub const ACTOR_AI: &str = "AI";
 
+/// Longest identifier, in bytes (flow-spec.md, section 2).
+pub const MAX_IDENTIFIER_LEN: usize = 128;
+
+/// The identifier rule of flow-spec.md, section 2 (since 0.13):
+/// `^[A-Za-z0-9._:\-]{1,128}$`. Byte-for-byte, no Unicode tables.
+pub fn is_identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_IDENTIFIER_LEN
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
 /// Execution tier. Metadata only: the kernel cannot measure time. The host
 /// enforces budgets and reports violations as telemetry, never as kernel state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +164,12 @@ pub enum FlowError {
     },
     NoStartActors,
     EmptyStartActor,
+    /// An identifier breaks the rule of section 2. Reported once per distinct
+    /// `(field, value)`; never for a value an `EMPTY_…` code already covers.
+    BadIdentifier {
+        field: String,
+        value: String,
+    },
     NodeIdMismatch {
         key: String,
         id: String,
@@ -398,6 +416,10 @@ pub fn validate(flow: &FlowDefinition) -> Vec<FlowError> {
         }
     }
 
+    for (field, value) in bad_identifiers(flow) {
+        errs.push(FlowError::BadIdentifier { field, value });
+    }
+
     if start_exists {
         let seen = reachable(flow, None);
         for key in flow.nodes.keys() {
@@ -407,6 +429,60 @@ pub fn validate(flow: &FlowDefinition) -> Vec<FlowError> {
         }
     }
     errs
+}
+
+/// Every identifier of the flow that breaks the rule, as sorted distinct `(field, value)`.
+/// Empty or whitespace-only values in fields with an `EMPTY_…` code are left to that code.
+fn bad_identifiers(flow: &FlowDefinition) -> BTreeSet<(String, String)> {
+    let mut bad = BTreeSet::new();
+    let mut check = |field: &str, value: &str, has_empty_code: bool| {
+        if has_empty_code && value.trim().is_empty() {
+            return;
+        }
+        if !is_identifier(value) {
+            bad.insert((field.to_owned(), value.to_owned()));
+        }
+    };
+    check("id", &flow.id, false);
+    check("version", &flow.version, false);
+    for actor in &flow.start_actors {
+        check("startActors", actor, true);
+    }
+    for (fact, statuses) in &flow.declared_facts {
+        check("fact", fact, true);
+        for status in statuses {
+            check("status", status, true);
+        }
+    }
+    for (key, node) in &flow.nodes {
+        check("node", key, false);
+        for effect in &node.on_enter {
+            check("kind", &effect.kind, false);
+        }
+        for (event, t) in &node.transitions {
+            check("event", event, false);
+            for actor in &t.allowed_actors {
+                check("allowedActors", actor, true);
+            }
+            if let Some(g) = &t.guard {
+                guard_prefixes(g, &mut |p| check("prefix", p, false));
+            }
+        }
+    }
+    bad
+}
+
+fn guard_prefixes(g: &Guard, f: &mut impl FnMut(&str)) {
+    match g {
+        Guard::AllOf { guards } | Guard::AnyOf { guards } => {
+            for sub in guards {
+                guard_prefixes(sub, f);
+            }
+        }
+        Guard::Not { guard } => guard_prefixes(guard, f),
+        Guard::StatusIs { .. } => {}
+        Guard::NoneWithStatus { prefix, .. } => f(prefix),
+    }
 }
 
 fn validate_guard_facts(

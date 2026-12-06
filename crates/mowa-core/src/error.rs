@@ -13,6 +13,11 @@ use serde::Serialize;
     rename_all_fields = "camelCase"
 )]
 pub enum KernelError {
+    /// `advance` only: the session was started under another record format.
+    UnsupportedFormat {
+        session: String,
+        kernel: String,
+    },
     FlowNotActive {
         flow_id: String,
         version: String,

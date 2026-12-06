@@ -11,5 +11,7 @@ pub use mowa_canon as canon;
 pub use mowa_core as core;
 pub use mowa_flow as flow;
 
-pub use mowa_core::{advance, start, AdvanceInput, KernelError, StartInput, KERNEL_VERSION};
+pub use mowa_core::{
+    advance, start, AdvanceInput, KernelError, StartInput, KERNEL_VERSION, RECORD_FORMAT,
+};
 pub use mowa_flow::{FlowDefinition, ValidatedFlow};

@@ -74,6 +74,7 @@ fn step_ref<'a>(results: &'a [Value], expect: &Value, key: &str) -> Option<&'a V
 #[test]
 fn kernel_conformance_vectors() {
     let v = vector("kernel-conformance.json");
+    assert_eq!(v["format"], mowa_core::RECORD_FORMAT, "vector format");
     let cases = v["cases"].as_array().unwrap();
     assert!(!cases.is_empty());
     let empty = Value::Object(Map::new());
@@ -98,7 +99,13 @@ fn kernel_conformance_vectors() {
                         "op": step["op"], "sessionId": step["sessionId"], "event": event,
                     });
                     let out = call(dedup_key_json_impl, &req);
-                    assert_eq!(out["status"], "OK", "{label}");
+                    let want = expect.get("status").cloned().unwrap_or_else(|| "OK".into());
+                    assert_eq!(out["status"], want, "{label}: {out}");
+                    if out["status"] == "BAD_REQUEST" {
+                        check_bad_request(&label, &out, expect);
+                        results.push(out);
+                        continue;
+                    }
                     for (key, field, equal) in [
                         ("dedupKeyEqualsStep", "dedupKey", true),
                         ("dedupKeyDiffersFromStep", "dedupKey", false),
@@ -124,7 +131,10 @@ fn kernel_conformance_vectors() {
                     }
                 }
                 "advance" => {
-                    let prev = session.clone().expect("advance needs a session");
+                    let prev = merge_patch(
+                        &session.clone().expect("advance needs a session"),
+                        step.get("sessionPatch").unwrap_or(&empty),
+                    );
                     let req = serde_json::json!({
                         "session": prev, "event": event, "flow": flow, "facts": facts, "ctx": ctx,
                     });
@@ -159,6 +169,10 @@ fn check_step(label: &str, out: &Value, expect: &Value, prev: Option<&Value>, re
                 assert_eq!(&out["error"][k], want, "{label} error.{k}");
             }
         }
+        return;
+    }
+    if out["status"] == "BAD_REQUEST" {
+        check_bad_request(label, out, expect);
         return;
     }
     let commit = &out["commit"];
@@ -206,11 +220,30 @@ fn check_step(label: &str, out: &Value, expect: &Value, prev: Option<&Value>, re
         commit["expectedSessionVersion"], from_version,
         "{label} expectedSessionVersion"
     );
+    assert_eq!(audit["format"], mowa_core::RECORD_FORMAT, "{label} format");
     assert_eq!(
-        audit["kernelVersion"],
+        commit["newSession"]["format"], audit["format"],
+        "{label} session format"
+    );
+    assert_eq!(
+        commit["kernelVersion"],
         mowa_core::KERNEL_VERSION,
         "{label} kernelVersion"
     );
+    assert!(
+        audit.get("kernelVersion").is_none(),
+        "{label} audit.kernelVersion"
+    );
+}
+
+/// `reason`, `field` and `value`, when the vector gives them. A parse error's reason is
+/// implementation text, so vectors give only `reason` codes such as `BAD_IDENTIFIER`.
+fn check_bad_request(label: &str, out: &Value, expect: &Value) {
+    for k in ["reason", "field", "value"] {
+        if let Some(want) = expect.get(k) {
+            assert_eq!(&out[k], want, "{label} {k}");
+        }
+    }
 }
 
 #[test]
@@ -272,19 +305,21 @@ fn basic_approval_vector() {
         }
         assert_eq!(got["dedupKey"], want["dedupKey"], "{step} dedupKey");
         assert_eq!(got["outbox"], want["outbox"], "{step} outbox");
-        // When the vector was produced by this kernel version, the whole commit must match.
-        if want["audit"]["kernelVersion"] == mowa_core::KERNEL_VERSION {
-            assert_eq!(got, want, "{step} commit");
-        }
+        // Within a format the whole commit matches, whatever the release: the vector
+        // leaves out kernelVersion, which is outside every hash (hashing-spec.md, 9.2).
+        let mut got = got.clone();
+        got.as_object_mut().unwrap().remove("kernelVersion");
+        assert_eq!(&got, want, "{step} commit");
     }
 }
 
 #[test]
-fn vectors_were_produced_by_the_current_kernel_version() {
-    let v = vector("basic-approval.json");
-    assert_eq!(
-        v["outputs"]["start"]["audit"]["kernelVersion"],
-        mowa_core::KERNEL_VERSION,
-        "update the version-dependent fields of docs/vectors on a version bump (docs/releasing.md)"
-    );
+fn vectors_are_for_this_kernels_record_format() {
+    for name in ["basic-approval.json", "kernel-conformance.json"] {
+        assert_eq!(
+            vector(name)["format"],
+            mowa_core::RECORD_FORMAT,
+            "{name}: a new record format adds a new vector set (docs/releasing.md)"
+        );
+    }
 }

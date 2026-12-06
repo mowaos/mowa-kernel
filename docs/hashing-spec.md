@@ -198,7 +198,8 @@ the decision followed from its inputs.
 [`docs/vectors/basic-approval.json`](vectors/basic-approval.json) contains a complete
 example: a three-node flow, a `start`, and an `advance` that supplies one declared fact
 (`check:screening = PASS`) and one undeclared fact (`other:ignored`), which is dropped.
-Selected values from the `advance` commit:
+Selected values from the `advance` commit. Every release that writes the format gives
+the same values:
 
 | Value | Result |
 | --- | --- |
@@ -208,8 +209,8 @@ Selected values from the `advance` commit:
 | `transitionId` | `tr_c5b6503a2a15d6660016a3fd6310fc52` |
 | `outbox[0].id` | `04b21541a7a888837f56a882c01cd45b` |
 | `dedupKey` | `f289372b7b72bd4a59aa7e85d5c96566e7b5b49c781c2a1122decbb8a4970452` |
-| `resultHash` (kernel 0.12.0) | `5c6f286bc3eb48497e535f7353974a5caf66a6fb76917aa27a584c54e003dbe1` |
-| `prevResultHash` (= start's `resultHash`) | `62bfd976c7bd3397277994863511a850f70060e38a1f327359c9bbba53ef89e9` |
+| `resultHash` (record format `mowa.record/1-draft.1`) | `5ddd0e3f1bc2e03e00ef504d02a2e2536cf663542f3555ded5a114ce2d887e62` |
+| `prevResultHash` (= start's `resultHash`) | `3ab5f215536e37a14dc4dd61436a71f844666ce2281dad90346010b07a48ee11` |
 
 ## 8. Reproducible builds
 

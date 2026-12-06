@@ -3,7 +3,7 @@ import type { MowaStorage } from "../dist/index.js";
 export interface HostSuiteOptions {
   /** The @mowaos/host-browser module the storage was built against. */
   lib: typeof import("../dist/index.js");
-  /** The kernel's bindings: startJson, advanceJson, loadFlowJson, dedupKeyJson, kernelVersion. */
+  /** The kernel's bindings: startJson, advanceJson, loadFlowJson, dedupKeyJson, kernelVersion, recordFormat. */
   wasmPkg: unknown;
   /** A new, empty storage for each test. */
   makeStorage: () => MowaStorage | Promise<MowaStorage>;

@@ -32,6 +32,8 @@ import {
   type OutboxRecord,
   type OutboxStatus,
   type VerificationBundle,
+  type WorkflowSession,
+  UnsupportedFormatError,
 } from "./types.js";
 import {
   validateCanonicalEvent,
@@ -44,13 +46,22 @@ export interface MowaBrowserHostOptions {
   storage?: MowaStorage;
   lock?: SessionLock;
   outboxDispatcher?: OutboxDispatcher;
+  /**
+   * Kernels of older record formats, so sessions started under them keep running
+   * (docs/host-contract.md, section 6.2; since 0.13). Use the latest release of each
+   * format. New sessions always start on the host's main kernel.
+   */
+  olderKernels?: WasmKernelBridge[];
 }
 
 export class MowaBrowserHost {
   private readonly storage: MowaStorage;
   private readonly lock: SessionLock;
   private readonly outbox: OutboxDispatcher;
-  private readonly flowHandles = new Map<string, string>(); // flowHash -> flowHandle
+  /** One kernel per record format: the main kernel's, then each older one's. */
+  private readonly kernels = new Map<string, WasmKernelBridge>();
+  /** Per kernel: flowHash -> flowHandle. Handles are only valid in the kernel that made them. */
+  private readonly flowHandles = new Map<WasmKernelBridge, Map<string, string>>();
 
   constructor(
     private readonly kernel: WasmKernelBridge,
@@ -59,6 +70,34 @@ export class MowaBrowserHost {
     this.storage = options.storage ?? new MemoryStorage();
     this.lock = options.lock ?? new MemorySessionLock();
     this.outbox = options.outboxDispatcher ?? new OutboxDispatcher(this.storage);
+    for (const k of [kernel, ...(options.olderKernels ?? [])]) {
+      const format = k.getRecordFormat();
+      if (format === null) {
+        throw new Error(`Kernel ${k.getVersion()} writes no record format (0.12.0 or earlier): a host cannot load it next to others.`);
+      }
+      if (this.kernels.has(format)) {
+        throw new Error(`Two kernels write record format '${format}': load only the latest release of each format.`);
+      }
+      this.kernels.set(format, k);
+      this.flowHandles.set(k, new Map());
+    }
+  }
+
+  /** The record formats this host can advance sessions of; the first is the one new sessions use. */
+  recordFormats(): string[] {
+    return [...this.kernels.keys()];
+  }
+
+  /** The kernel of the session's record format (host-contract.md, section 6.2). */
+  private kernelFor(session: WorkflowSession): WasmKernelBridge {
+    const format = typeof session.format === "string" ? session.format : null;
+    const k = format === null ? undefined : this.kernels.get(format);
+    if (!k) throw new UnsupportedFormatError(session.id, format, this.recordFormats());
+    return k;
+  }
+
+  private handles(kernel: WasmKernelBridge): Map<string, string> {
+    return this.flowHandles.get(kernel)!;
   }
 
   getStorage(): MowaStorage {
@@ -84,7 +123,7 @@ export class MowaBrowserHost {
     const { flowHandle, flowHash } = this.kernel.loadFlow(flow);
 
     await this.storage.saveFlow(flowHash, flow);
-    this.flowHandles.set(flowHash, flowHandle);
+    this.handles(this.kernel).set(flowHash, flowHandle);
 
     return { flowHash, flowHandle };
   }
@@ -92,8 +131,9 @@ export class MowaBrowserHost {
   /**
    * Resolve an active flow handle, loading it from storage if not yet cached in WASM.
    */
-  private async resolveFlow(flowHash: string): Promise<string | FlowDefinition> {
-    const cached = this.flowHandles.get(flowHash);
+  private async resolveFlow(kernel: WasmKernelBridge, flowHash: string): Promise<string | FlowDefinition> {
+    const handles = this.handles(kernel);
+    const cached = handles.get(flowHash);
     if (cached) return cached;
 
     const stored = await this.storage.getFlow(flowHash);
@@ -101,11 +141,11 @@ export class MowaBrowserHost {
       throw new Error(`Flow with hash '${flowHash}' not found in storage.`);
     }
 
-    const loaded = this.kernel.loadFlow(stored);
+    const loaded = kernel.loadFlow(stored);
     if (loaded.flowHash !== flowHash) {
       throw new FlowHashMismatchError(flowHash, loaded.flowHash);
     }
-    this.flowHandles.set(flowHash, loaded.flowHandle);
+    handles.set(flowHash, loaded.flowHandle);
     return loaded.flowHandle;
   }
 
@@ -162,16 +202,16 @@ export class MowaBrowserHost {
       }
 
       // 2. Resolve flow handle (reloading from IDB if evicted)
-      let flow = await this.resolveFlow(params.flowHash);
+      let flow = await this.resolveFlow(this.kernel, params.flowHash);
 
-      // 3. Compute pure start transition in WASM
+      // 3. Compute pure start transition in WASM. New sessions start on the main kernel's format.
       let commit: Commit;
       try {
         commit = this.kernel.start(params.sessionId, event, flow, ctx);
       } catch (err) {
         if (err instanceof FlowHandleNotFoundError) {
-          this.flowHandles.delete(params.flowHash);
-          flow = await this.resolveFlow(params.flowHash);
+          this.handles(this.kernel).delete(params.flowHash);
+          flow = await this.resolveFlow(this.kernel, params.flowHash);
           commit = this.kernel.start(params.sessionId, event, flow, ctx);
         } else {
           throw err;
@@ -205,8 +245,15 @@ export class MowaBrowserHost {
     const facts = validateDecisionFacts(params.facts);
 
     return await this.lock.acquire(params.sessionId, async () => {
-      // 1. Compute dedup key & intent hash, check idempotency store
-      const { dedupKey, intentHash } = this.kernel.dedupKey("ADVANCE", params.sessionId, event);
+      // 1. Read session snapshot, and pick the kernel of its record format (host-contract.md, 6.2)
+      const session = await this.storage.getSession(params.sessionId);
+      if (!session) {
+        throw new Error(`Session '${params.sessionId}' not found.`);
+      }
+      const kernel = this.kernelFor(session);
+
+      // 2. Compute dedup key & intent hash, check idempotency store
+      const { dedupKey, intentHash } = kernel.dedupKey("ADVANCE", params.sessionId, event);
       const existing = await this.storage.getIdempotency(dedupKey);
       if (existing) {
         // Enforce intent hash match; accept legacy records without intentHash
@@ -216,24 +263,18 @@ export class MowaBrowserHost {
         return existing.commit;
       }
 
-      // 2. Read session snapshot
-      const session = await this.storage.getSession(params.sessionId);
-      if (!session) {
-        throw new Error(`Session '${params.sessionId}' not found.`);
-      }
-
       // 3. Resolve pinned flow handle (reloading from IDB if evicted)
-      let flow = await this.resolveFlow(session.flowHash);
+      let flow = await this.resolveFlow(kernel, session.flowHash);
 
       // 4. Compute pure advance transition in WASM
       let commit: Commit;
       try {
-        commit = this.kernel.advance(session, event, flow, facts, ctx);
+        commit = kernel.advance(session, event, flow, facts, ctx);
       } catch (err) {
         if (err instanceof FlowHandleNotFoundError) {
-          this.flowHandles.delete(session.flowHash);
-          flow = await this.resolveFlow(session.flowHash);
-          commit = this.kernel.advance(session, event, flow, facts, ctx);
+          this.handles(kernel).delete(session.flowHash);
+          flow = await this.resolveFlow(kernel, session.flowHash);
+          commit = kernel.advance(session, event, flow, facts, ctx);
         } else {
           throw err;
         }

@@ -1,0 +1,45 @@
+{
+  "description": "Record formats and trusted keys (docs/hashing-spec.md, sections 9 to 11). `format` is the record format of this release's vectors. `keyEntries`: key entries as key files and options give them (section 11.2): `valid` false is a usage error (exit code 2). Entries naming the same Ed25519 key give the same keyId, with or without `ed25519:`. `keyIdFormula`: the keyId of a key of an algorithm other than Ed25519 (section 11.3); `example-alg` is not in the registry, and only shows the formula.",
+  "format": "mowa.record/1-draft.1",
+  "keyEntries": [
+    {
+      "entry": "person:alice=gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+      "valid": true,
+      "name": "person:alice",
+      "algorithm": "ed25519",
+      "keyId": "6a3803d5f059902a1c6dafbc9ba4729212f7caac08634cc3ae76b27529f03827"
+    },
+    {
+      "entry": "person:alice=ed25519:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+      "valid": true,
+      "name": "person:alice",
+      "algorithm": "ed25519",
+      "keyId": "6a3803d5f059902a1c6dafbc9ba4729212f7caac08634cc3ae76b27529f03827"
+    },
+    {
+      "entry": "person:alice=mldsa65-ed25519:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+      "valid": false,
+      "reason": "an algorithm this release does not know"
+    },
+    {
+      "entry": "person:alice=Ed25519:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+      "valid": false,
+      "reason": "algorithm names are exact"
+    },
+    {
+      "entry": "person:alice=ed25519:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/J",
+      "valid": false,
+      "reason": "not a 32-byte key"
+    }
+  ],
+  "keyIdFormula": {
+    "alg": "example-alg",
+    "publicKey": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ",
+    "hashed": {
+      "type": "mowa.key/1",
+      "alg": "example-alg",
+      "publicKey": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ"
+    },
+    "keyId": "970fce9c39b563f468ddcc1c4819ceb0d8b3d6ec06e0cbc2e9d0bef58c737cc8"
+  }
+}

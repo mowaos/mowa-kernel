@@ -42,6 +42,22 @@ hashes without changing the format.
   `mowa.facts`, `mowa.fact.<name>` (with signed facts, `mowa.fact-signature/1`),
   `mowa.trigger`, `mowa.auth`, `mowa.personKey` and `mowa.personSig`. Verifiers check
   them, and gain `--systems` and `--require-fact-signatures`.
+- **Hosts.** `@mowaos/host-browser` refuses events whose identifiers break the rule, and
+  reserved names whose values break their grammar, before the kernel runs. It takes
+  kernels of older formats (`olderKernels`) and advances each session with the kernel of
+  its format; a session of a format it has no kernel for is `UnsupportedFormatError`.
+  The host conformance suite tests both. `@mowaos/mcp` records the facts file as
+  `mowa.facts` (`file:<sha256>`; it was `factsFile`, `sha256:<hex>`) and signatures as
+  `mowa.personKey` and `mowa.personSig`.
+- **Verifier.** Steps are accepted by `format` and replayed with that format's reference
+  kernel (`referenceKernels` for other formats); the report gains `recordFormats` and a
+  `references` section (`REFERENCES FAIL` or `REFERENCES FLAGGED`). A kernel from before
+  formats, passed with `--wasm`, keeps the exact-version rule.
+- **Vectors.** New `docs/vectors/record-format.json` (key entries, `keyId`) and
+  `docs/vectors/context-refs.json` (the reserved-name grammar, and a signed fact). The
+  kernel conformance and flow validation vectors gain the format and identifier cases.
+  `basic-approval.json` leaves out `kernelVersion`: every release of the format must
+  reproduce it exactly.
 
 **Changes that need action:**
 

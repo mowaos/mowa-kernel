@@ -46,6 +46,7 @@ Check a record (offline, same checks and report as npx @mowaos/verify):
   mowa-mcp verify <bundle.json> [--json] [--trust <origin>=<key> | <file>]...
                   [--require-anchor[=final]] [--max-anchor-age <n><s|m|h|d>]
                   [--people <id>=<key> | <file>]... [--require-person-signatures]
+                  [--systems <source>=<key> | <file>]... [--require-fact-signatures]
 
 Anchors (docs/anchoring.md), for people:
   mowa-mcp anchors import <file> [--trust ...]   store issued anchors; exports then carry them
@@ -82,9 +83,9 @@ stdio pipe. ${UNATTENDED_ENV}=1 lets scripts run the people's commands without a
 only where no agent has a shell.`;
 
 /** Flags that never take a value, so the next argument stays positional. */
-const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "allow-same-user", "require-anchor", "require-person-signatures", "help"]);
+const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "allow-same-user", "require-anchor", "require-person-signatures", "require-fact-signatures", "help"]);
 /** Flags that may be given more than once; their values are joined with newlines. */
-const REPEATABLE_FLAGS = new Set(["trust", "people"]);
+const REPEATABLE_FLAGS = new Set(["trust", "people", "systems"]);
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string> } {
   const positional: string[] = [];
@@ -254,7 +255,21 @@ async function anchorOptions(flags: Record<string, string>, verify: typeof impor
   const people = await peopleKeys(flags.people ? flags.people.split("\n") : [], verify);
   const requirePersonSignatures = flags["require-person-signatures"] === "true";
   if (requirePersonSignatures && people.length === 0) fail("--require-person-signatures needs --people");
-  return { trust, requireAnchor, maxAnchorAgeMs, people, requirePersonSignatures };
+  const systems: Awaited<ReturnType<typeof verify.systemKey>>[] = [];
+  try {
+    for (const value of flags.systems ? flags.systems.split("\n") : []) {
+      const entries = existsSync(value) ? verify.parseSystemsFile(readFileSync(value, "utf8")) : [verify.parseSystemsSpec(value)];
+      for (const [source, key] of entries) systems.push(await verify.systemKey(source, key));
+    }
+    verify.refuseLoneComponents(trust.map((k) => ({ ...k, name: k.origin })));
+    verify.refuseLoneComponents(people.map((k) => ({ ...k, name: k.actorId })));
+    verify.refuseLoneComponents(systems.map((k) => ({ ...k, name: k.source })));
+  } catch (err) {
+    fail((err as Error).message);
+  }
+  const requireFactSignatures = flags["require-fact-signatures"] === "true";
+  if (requireFactSignatures && systems.length === 0) fail("--require-fact-signatures needs --systems");
+  return { trust, requireAnchor, maxAnchorAgeMs, people, requirePersonSignatures, systems, requireFactSignatures };
 }
 
 function readStdin(): Promise<string> {
@@ -576,6 +591,10 @@ async function main(): Promise<void> {
       const named = flags.id ? `person:${flags.id}` : undefined;
       if (signer && named && named !== signer.actorId) fail(`--id names ${named}, but the key is for ${signer.actorId}`);
       const actorId = signer?.actorId ?? named ?? `person:${process.env.USER ?? "person"}`;
+      // Actor ids are identifiers (kernel-spec.md, section 2.1; since 0.13).
+      if (!/^[A-Za-z0-9._:\-]{1,128}$/.test(actorId)) {
+        fail(`the actor id '${printable(actorId)}' must be 1 to 128 ASCII letters, digits, . _ : or - (pass --id)`);
+      }
       const r = await host.propose({ caseId, event, actor: { type: flags.as, id: actorId }, payload, expect: flags.expect, signer });
       if (!r.ok) fail(`${r.code}: ${r.message}`, 1);
       const s = r.step;

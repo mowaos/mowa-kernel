@@ -190,14 +190,14 @@ export class AgentHost implements McpHost {
 
   /**
    * The facts, and the SHA-256 of the exact file they were read from. Each decision
-   * records that hash in `contextRefs.factsFile`, so an edited facts file shows in the
-   * record (host-contract.md, section 7).
+   * records that hash in `contextRefs["mowa.facts"]` as `file:<sha256>` (context-refs.md,
+   * section 4), so an edited facts file shows in the record (host-contract.md, section 7).
    */
   private readFactsFile(): { facts: Record<string, string>; ref?: string } {
     const path = this.options.factsPath;
     if (!path || !existsSync(path)) return { facts: {} };
     const bytes = readFileSync(path);
-    const ref = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    const ref = `file:${createHash("sha256").update(bytes).digest("hex")}`;
     const raw: unknown = JSON.parse(bytes.toString("utf8"));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Facts file ${path} must hold a JSON object.`);
     for (const [k, v] of Object.entries(raw)) {
@@ -306,7 +306,7 @@ export class AgentHost implements McpHost {
       return { ok: false, code: "HOST_FACTS_INVALID", message: (err as Error).message, current };
     }
     const event = this.makeEvent(params.caseId, params.event, params.actor, payload.value);
-    const contextRefs: Record<string, string> = factsRef ? { factsFile: factsRef } : {};
+    const contextRefs: Record<string, string> = factsRef ? { "mowa.facts": factsRef } : {};
     // The person signs the event and the state they acted on: this session, and its latest result hash.
     const signed = await this.signStep(event, params.actor, params.signer, { sessionId: session.id, prevResultHash: session.lastResultHash ?? null });
     if (!signed.ok) return { ...signed, current };

@@ -3,6 +3,11 @@ export interface WasmBindings {
   advanceJson(reqJson: string): string;
   loadFlowJson(reqJson: string): string;
   kernelVersion(): string;
+  /**
+   * The record format the kernel writes (since 0.13). A kernel without it is from before
+   * formats (0.12.0 or earlier): it verifies only bundles of its own exact release.
+   */
+  recordFormat?(): string;
 }
 
 export interface BundleStep {
@@ -30,7 +35,8 @@ export interface BundleStep {
       prevResultHash: string | null;
       flowHash: string;
       factsHash: string;
-      kernelVersion: string;
+      /** Since 0.13; equal to `newSession.format`. Absent on records from 0.12.0 and earlier. */
+      format?: string;
       [key: string]: unknown;
     };
     outbox: Array<{
@@ -58,8 +64,9 @@ export interface VerificationBundle {
 
 import type { AnchorOptions, AnchorReport } from "./anchor-report.js";
 import type { PersonOptions, PersonReport } from "./person.js";
+import type { ReferenceOptions, ReferenceReport } from "./context-refs.js";
 
-export interface VerifyOptions extends AnchorOptions, PersonOptions {
+export interface VerifyOptions extends AnchorOptions, PersonOptions, ReferenceOptions {
   /**
    * The kernel to replay with, e.g. `await loadKernel()` from `@mowaos/kernel`.
    * Required in browsers. In Node, defaults to `wasmPath` or the bundled kernel.
@@ -67,6 +74,12 @@ export interface VerifyOptions extends AnchorOptions, PersonOptions {
   wasm?: WasmBindings;
   /** Node only: path to a custom `mowa_wasm.js` module. */
   wasmPath?: string;
+  /**
+   * Reference kernels of other record formats (hashing-spec.md, section 9.2), each the
+   * WASM of the first release that writes its format. Steps are replayed with the kernel
+   * of their own format; `wasm` covers its own.
+   */
+  referenceKernels?: WasmBindings[];
 }
 
 export interface VerificationFailure {
@@ -99,9 +112,16 @@ export interface VerifyReport {
   anchors: AnchorReport;
   /** Person signatures, reported separately (docs/person-signatures.md, since 0.10.1). */
   people: PersonReport;
+  /** Reserved context references and fact signatures (docs/context-refs.md, since 0.13). */
+  references: ReferenceReport;
   bundleFormat: string | null;
+  /** Information only since 0.13: steps are accepted by record format, not by kernel version. */
   bundleKernelVersion: string | null;
   verifierKernelVersion: string;
+  /** The record formats this verifier replays (since 0.13); empty for a kernel from before formats. */
+  verifierRecordFormats: string[];
+  /** The record formats of the bundle's steps, in first-seen order (since 0.13). */
+  recordFormats: string[];
   flowsChecked: number;
   sessionsChecked: number;
   totalStepsVerified: number;

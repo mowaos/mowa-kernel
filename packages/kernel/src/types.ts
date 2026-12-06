@@ -14,8 +14,16 @@ export interface MowaKernel {
   advanceJson(input: string): string;
   /** `{op, sessionId, event}` → `{status: "OK", dedupKey, intentHash}` */
   dedupKeyJson(input: string): string;
-  /** The kernel version, e.g. `"0.12.0"`. It is recorded in every audit record. */
+  /**
+   * The kernel release, e.g. `"0.13.0"`. Recorded on each commit as
+   * `commit.kernelVersion`, outside every hash (since 0.13).
+   */
   kernelVersion(): string;
+  /**
+   * The record format this kernel writes, e.g. `"mowa.record/1-draft.1"`. Recorded in
+   * every session and audit record and covered by `resultHash` (since 0.13).
+   */
+  recordFormat(): string;
 }
 
 /** Where the browser entry gets the `.wasm` binary from. */

@@ -11,7 +11,7 @@
  *
  *   hostSuite("MyStorage", {
  *     lib,                                  // the module your storage was built against
- *     wasmPkg: await loadKernel(),          // startJson, advanceJson, loadFlowJson, kernelVersion
+ *     wasmPkg: await loadKernel(),          // startJson, advanceJson, loadFlowJson, kernelVersion, recordFormat
  *     makeStorage: () => new MyStorage(),   // a new, empty MowaStorage (may be async)
  *     clearSteps: (storage) => …,           // delete every step record, to imitate an older host
  *   });
@@ -101,6 +101,9 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     CasConflictError,
     OutboxStatusConflictError,
     FlowHashMismatchError,
+    UnsupportedFormatError,
+    KernelExecutionError,
+    ValidationError,
   } = lib;
 
   describe(`host conformance: ${name}`, () => {
@@ -1072,6 +1075,122 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
       const rejectedBundle = await r2.host.exportVerificationBundle(["S_EFF_REJECT"]);
       const rejected = rejectedBundle.effectStatuses.find((e) => e.effectId === r2.effectId);
       assert.deepEqual([rejected?.status, rejected?.awaitedConfirmation], ["REJECTED", true]);
+    });
+    it("21. sessions are pinned to their record format; advance runs the kernel of that format", async () => {
+      const storage = await makeStorage();
+      const host = new MowaBrowserHost(kernel, { storage });
+      const { flowHash } = await host.installFlow(sampleFlow());
+      const format = wasmPkg.recordFormat();
+      const start = await host.startSession({
+        sessionId: "S_FMT",
+        event: { id: "E0", type: "INITIALIZE", source: "t", caseId: "C_FMT", timestamp: 1, idempotencyKey: "fmt-0", actor: { type: "SYSTEM", id: "sys" }, payload: {} },
+        flowHash,
+        ctx: { asOf: 1, contextRefs: {} },
+      });
+      assert.equal(start.newSession.format, format);
+      assert.equal(start.audit.format, format);
+      assert.equal(start.kernelVersion, wasmPkg.kernelVersion());
+      assert.equal("kernelVersion" in start.audit, false, "kernelVersion is outside the audit record");
+      assert.deepEqual(host.recordFormats(), [format]);
+
+      const step = (n) => ({
+        sessionId: "S_FMT",
+        event: { id: `E${n}`, type: "SUBMIT_DOCS", source: "t", caseId: "C_FMT", timestamp: 2, idempotencyKey: `fmt-${n}`, actor: { type: "SYSTEM", id: "sys" }, payload: {} },
+        facts: { facts: { "doc:invoice": "VERIFIED" } },
+        ctx: { asOf: 2, contextRefs: {} },
+      });
+
+      // A session stored under another format, or none: the host refuses it before any kernel runs.
+      const withFormat = (f) =>
+        new Proxy(storage, {
+          get(target, key) {
+            const value = target[key];
+            if (key === "getSession") {
+              return async (id) => {
+                const s = await target.getSession(id);
+                if (!s) return s;
+                const copy = { ...s };
+                if (f === undefined) delete copy.format;
+                else copy.format = f;
+                return copy;
+              };
+            }
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      for (const [f, want] of [["mowa.record/0-test", "mowa.record/0-test"], [undefined, null]]) {
+        const other = new MowaBrowserHost(kernel, { storage: withFormat(f) });
+        await assert.rejects(other.advanceSession(step(1)), (err) => err instanceof UnsupportedFormatError && err.sessionFormat === want);
+      }
+
+      // A host with a kernel for that format routes the session to it. (The stand-in wraps
+      // this kernel, which then refuses the session itself: check 0, UNSUPPORTED_FORMAT.)
+      let calls = 0;
+      const olderPkg = {
+        ...wasmPkg,
+        recordFormat: () => "mowa.record/0-test",
+        advanceJson: (req) => ((calls += 1), wasmPkg.advanceJson(req)),
+        dedupKeyJson: (req) => wasmPkg.dedupKeyJson(req),
+        loadFlowJson: (req) => wasmPkg.loadFlowJson(req),
+        startJson: (req) => wasmPkg.startJson(req),
+        kernelVersion: () => "0.0.0-test",
+      };
+      const both = new MowaBrowserHost(kernel, { storage: withFormat("mowa.record/0-test"), olderKernels: [new WasmKernelBridge(olderPkg)] });
+      assert.deepEqual(both.recordFormats(), [format, "mowa.record/0-test"]);
+      await assert.rejects(both.advanceSession(step(1)), (err) => err instanceof KernelExecutionError && err.details.error.code === "UNSUPPORTED_FORMAT");
+      assert.equal(calls, 1, "the older kernel ran, not the main one");
+
+      // Two kernels of one format are refused: a host runs the latest release of each.
+      assert.throws(() => new MowaBrowserHost(kernel, { storage, olderKernels: [kernel] }), /Two kernels/);
+
+      // The session's own format advances as before.
+      const next = await host.advanceSession(step(1));
+      assert.equal(next.newSession.format, format);
+      assert.equal(next.newSession.state, "APPROVED");
+    });
+
+    it("22. identifiers and reserved context references are checked before the kernel runs", async () => {
+      const storage = await makeStorage();
+      const host = new MowaBrowserHost(kernel, { storage });
+      const { flowHash } = await host.installFlow(sampleFlow());
+      const event = (actor, n) => ({ id: `E${n}`, type: "INITIALIZE", source: "t", caseId: "C_REF", timestamp: 1, idempotencyKey: `ref-${n}`, actor, payload: {} });
+      const startWith = (refs, n, actor = { type: "SYSTEM", id: "sys" }) =>
+        host.startSession({ sessionId: `S_REF_${n}`, event: event(actor, n), flowHash, ctx: { asOf: 1, contextRefs: refs } });
+
+      await assert.rejects(startWith({}, 1, { type: "OPERATOR", id: "anna müller" }), (e) => e instanceof ValidationError && e.path === "event.actor.id");
+      await assert.rejects(startWith({}, 2, { type: "OPERATOR", id: "x".repeat(129) }), (e) => e instanceof ValidationError && e.path === "event.actor.id");
+
+      const h = "a".repeat(64);
+      const sig = "A".repeat(86) + "==";
+      const good = {
+        "mowa.policy": h,
+        "mowa.facts": `log:42:${h}`,
+        "mowa.fact.doc:invoice": `src=system:ocr;v=2.1;sig=${sig}`,
+        "mowa.trigger": "auto:docs-ready",
+        "mowa.auth": "link=ab12;by=person:alice",
+        "mowa.personKey": h,
+        "mowa.personSig": sig,
+        "feed:sanctions": "anything the host likes, ünïcode included",
+      };
+      const commit = await startWith(good, 3);
+      assert.deepEqual(commit.audit.contextRefs, good);
+
+      const bad = {
+        "mowa.policy": h.toUpperCase(),
+        "mowa.facts": `log:042:${h}`,
+        "mowa.fact.doc:invoice": `v=2.1;src=ocr`,
+        "mowa.fact.doc invoice": "src=ocr;v=1",
+        "mowa.trigger": "cron:nightly",
+        "mowa.auth": "password",
+        "mowa.personSig": "not base64",
+        "mowa.migration": "x",
+        "mowa.other": "x",
+        "mowa.policy ": h,
+      };
+      let n = 10;
+      for (const [k, v] of Object.entries(bad)) {
+        await assert.rejects(startWith({ [k]: v }, n++), (e) => e instanceof ValidationError && e.path === `context.contextRefs.${k}`, k);
+      }
     });
   });
 }

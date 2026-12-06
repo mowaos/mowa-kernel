@@ -16,6 +16,10 @@ pub struct ActorRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowSession {
     pub id: String,
+    /// Record format the session was started under (`crate::RECORD_FORMAT` of that kernel).
+    /// Never changes; `advance` refuses a session of another format. Required: a session
+    /// written by kernel 0.12.0 or earlier has none and is refused when read.
+    pub format: String,
     pub case_id: String,
     pub workflow_id: String,
     pub workflow_version: String,
@@ -57,6 +61,21 @@ pub struct CanonicalEvent {
     pub payload: BTreeMap<String, Value>,
 }
 
+impl CanonicalEvent {
+    /// The first of `type`, `actor.type`, `actor.id` that breaks the identifier rule
+    /// (kernel-spec.md, section 2.1), as `(field, value)`. Hosts and the WASM interface
+    /// refuse such an event as `BAD_REQUEST` / `BAD_IDENTIFIER` before the kernel runs.
+    pub fn bad_identifier(&self) -> Option<(&'static str, &str)> {
+        [
+            ("type", self.event_type.as_str()),
+            ("actor.type", self.actor.actor_type.as_str()),
+            ("actor.id", self.actor.id.as_str()),
+        ]
+        .into_iter()
+        .find(|(_, v)| !mowa_flow::is_identifier(v))
+    }
+}
+
 /// Which snapshots or external versions the decision was based on. `as_of` is the
 /// execution time supplied by the host: the kernel never reads a clock.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +105,7 @@ pub struct SideEffect {
     pub payload: Value,
 }
 
-/// Cryptographic audit record, extended with flow hash, kernel version, facts hash and
+/// Cryptographic audit record, extended with flow hash, record format, facts hash and
 /// decision hash. Fields that are `None` mark the genesis record written by `start`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -110,7 +129,8 @@ pub struct TransitionAudit {
     pub workflow_id: String,
     pub workflow_version: String,
     pub flow_hash: String,
-    pub kernel_version: String,
+    /// Record format, equal to the session's. Covered by `result_hash`.
+    pub format: String,
     /// What the decision was based on: hash of `{caseId, eventHash, workflowVersion,
     /// flowHash, contextRefs, factsHash}`. Evidence for audit and replay.
     pub decision_hash: String,
@@ -137,6 +157,8 @@ pub struct Commit {
     /// `None` (from `start`): `INSERT`, which must fail if the session id exists.
     pub expected_session_version: Option<u64>,
     pub audit: TransitionAudit,
+    /// Version of the kernel that made the commit. Information only: outside every hash.
+    pub kernel_version: String,
     /// Deduplication key for the idempotency record. Depends only on the session id
     /// and the event's own `idempotencyKey`, so the host can compute it BEFORE calling
     /// the kernel and it does not change if snapshots or `asOf` change between deliveries.
