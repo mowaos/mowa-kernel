@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use mowa_flow::{violated_dominators, FlowDefinition, FlowError, ValidatedFlow};
+use mowa_flow::{violated_dominators, FactDeclaration, FlowDefinition, FlowError, ValidatedFlow};
 use serde_json::{json, Map, Value};
 
 fn node(id: &str, terminal: bool, edges: &[(&str, &str)]) -> Value {
@@ -251,7 +251,7 @@ fn empty_or_duplicate_fact_statuses_are_rejected() {
     );
     def.declared_facts.insert(
         "doc:invoice".to_string(),
-        vec!["VERIFIED".to_string(), "VERIFIED".to_string()],
+        FactDeclaration::Statuses(vec!["VERIFIED".to_string(), "VERIFIED".to_string()]),
     );
     let errs = ValidatedFlow::new(def).unwrap_err();
     assert!(has(
@@ -263,7 +263,8 @@ fn empty_or_duplicate_fact_statuses_are_rejected() {
         "A",
         vec![node("A", false, &[("go", "B")]), node("B", true, &[])],
     );
-    def2.declared_facts.insert("doc:empty".to_string(), vec![]);
+    def2.declared_facts
+        .insert("doc:empty".to_string(), FactDeclaration::Statuses(vec![]));
     let errs2 = ValidatedFlow::new(def2).unwrap_err();
     assert!(has(
         &errs2,

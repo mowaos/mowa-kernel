@@ -1,5 +1,5 @@
 {
-  "description": "Flow validation cases. Each case applies `patch` (JSON merge patch, RFC 7386: null removes a field) to `flow` and loads the result. `codes` lists the error codes the validator must return, sorted. The runner also checks that docs/schemas/flow.schema.json accepts exactly the flows the kernel can parse (every case except BAD_REQUEST). See docs/flow-spec.md.",
+  "description": "Flow validation cases. Each case applies `patch` (JSON merge patch, RFC 7386: null removes a field) to `flow` and loads the result. `codes` lists the error codes the validator must return, sorted. The runner also checks that docs/schemas/flow.schema.json accepts exactly the flows the kernel can parse (every case except BAD_REQUEST). The draft.1 set is in `draft.1/`. See docs/flow-spec.md.",
   "flow": {
     "id": "example.review",
     "version": "1",
@@ -1137,6 +1137,804 @@
           "BAD_IDENTIFIER",
           "BAD_IDENTIFIER"
         ]
+      }
+    },
+    {
+      "name": "an integer fact declaration is valid",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        }
+      },
+      "expect": {
+        "status": "OK"
+      }
+    },
+    {
+      "name": "comparison guards on integer facts are valid",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          },
+          "case:due_at": {
+            "type": "int",
+            "min": -9007199254740991,
+            "max": 9007199254740991
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "all_of",
+                  "guards": [
+                    {
+                      "op": "fact_compare",
+                      "target": "order:quantity",
+                      "cmp": "le",
+                      "value": 500
+                    },
+                    {
+                      "op": "asof_compare",
+                      "target": "case:due_at",
+                      "cmp": "ge",
+                      "offsetMs": -9007199254740991
+                    },
+                    {
+                      "op": "state_age",
+                      "cmp": "gt",
+                      "ms": 9007199254740991
+                    }
+                  ]
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "OK"
+      }
+    },
+    {
+      "name": "asof_compare without offsetMs hashes as offsetMs 0",
+      "spec": "hashing-spec.md#41-flow-hash",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "asof_compare",
+                  "target": "order:quantity",
+                  "cmp": "ge"
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        },
+        "description": "offsetMs default"
+      },
+      "expect": {
+        "status": "OK"
+      }
+    },
+    {
+      "name": "BAD_FACT_TYPE type: {\"type\": \"integer\", \"min\": 0, \"max\": 1}",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "integer",
+            "min": 0,
+            "max": 1
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "BAD_FACT_TYPE type: {\"min\": 0, \"max\": 1}",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "min": 0,
+            "max": 1
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "BAD_FACT_TYPE missing_bound: {\"type\": \"int\", \"min\": 0}",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "BAD_FACT_TYPE bound_not_integer: {\"type\": \"int\", \"min\": \"0\", \"max\": 1}",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": "0",
+            "max": 1
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "BAD_FACT_TYPE bound_out_of_range: {\"type\": \"int\", \"min\": 0, \"max\": 9007199254740992}",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 9007199254740992
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "BAD_FACT_TYPE min_above_max: {\"type\": \"int\", \"min\": 2, \"max\": 1}",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 2,
+            "max": 1
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "BAD_FACT_TYPE extra_field: {\"type\": \"int\", \"min\": 0, \"max\": 1, \"unit\": \"ms\"}",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1,
+            "unit": "ms"
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "a malformed type object read by a comparison guard is BAD_FACT_TYPE only",
+      "spec": "flow-spec.md#9-validation-rules",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int"
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "fact_compare",
+                  "target": "order:quantity",
+                  "cmp": "le",
+                  "value": 1
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "BAD_FACT_TYPE"
+        ]
+      }
+    },
+    {
+      "name": "status_is on an integer fact is FACT_KIND_MISMATCH",
+      "spec": "flow-spec.md#9-validation-rules",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "status_is",
+                  "target": "order:quantity",
+                  "status": "PASS"
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "FACT_KIND_MISMATCH"
+        ]
+      }
+    },
+    {
+      "name": "fact_compare on a status fact is FACT_KIND_MISMATCH",
+      "spec": "flow-spec.md#9-validation-rules",
+      "patch": {
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "fact_compare",
+                  "target": "check:screening",
+                  "cmp": "eq",
+                  "value": 1
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "FACT_KIND_MISMATCH"
+        ]
+      }
+    },
+    {
+      "name": "asof_compare on a status fact is FACT_KIND_MISMATCH",
+      "spec": "flow-spec.md#9-validation-rules",
+      "patch": {
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "asof_compare",
+                  "target": "check:screening",
+                  "cmp": "ge"
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "FACT_KIND_MISMATCH"
+        ]
+      }
+    },
+    {
+      "name": "fact_compare on an undeclared fact is UNDECLARED_FACT",
+      "spec": "flow-spec.md#9-validation-rules",
+      "patch": {
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "fact_compare",
+                  "target": "order:quantity",
+                  "cmp": "le",
+                  "value": 1
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "UNDECLARED_FACT"
+        ]
+      }
+    },
+    {
+      "name": "none_with_status whose prefix matches only integer facts cannot match the status",
+      "spec": "flow-spec.md#9-validation-rules",
+      "patch": {
+        "declaredFacts": {
+          "num:a": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "none_with_status",
+                  "prefix": "num:",
+                  "status": "PASS"
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "FLOW_INVALID",
+        "codes": [
+          "INVALID_FACT_STATUS_FOR_PREFIX"
+        ]
+      }
+    },
+    {
+      "name": "state_age reads no fact",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "state_age",
+                  "cmp": "le",
+                  "ms": 0
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "OK"
+      }
+    },
+    {
+      "name": "comparison guards add to depth like any leaf",
+      "spec": "flow-spec.md#5-guards",
+      "patch": {
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "not",
+                  "guard": {
+                    "op": "not",
+                    "guard": {
+                      "op": "not",
+                      "guard": {
+                        "op": "not",
+                        "guard": {
+                          "op": "not",
+                          "guard": {
+                            "op": "not",
+                            "guard": {
+                              "op": "not",
+                              "guard": {
+                                "op": "not",
+                                "guard": {
+                                  "op": "not",
+                                  "guard": {
+                                    "op": "not",
+                                    "guard": {
+                                      "op": "not",
+                                      "guard": {
+                                        "op": "not",
+                                        "guard": {
+                                          "op": "not",
+                                          "guard": {
+                                            "op": "not",
+                                            "guard": {
+                                              "op": "not",
+                                              "guard": {
+                                                "op": "state_age",
+                                                "cmp": "le",
+                                                "ms": 1
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "OK"
+      }
+    },
+    {
+      "name": "unknown cmp is a bad request",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "state_age",
+                  "cmp": "lte",
+                  "ms": 1
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
+      }
+    },
+    {
+      "name": "negative ms is a bad request",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "state_age",
+                  "cmp": "le",
+                  "ms": -1
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
+      }
+    },
+    {
+      "name": "value outside +/-(2^53-1) is a bad request",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "fact_compare",
+                  "target": "order:quantity",
+                  "cmp": "le",
+                  "value": 9007199254740992
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
+      }
+    },
+    {
+      "name": "offsetMs outside +/-(2^53-1) is a bad request",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "asof_compare",
+                  "target": "order:quantity",
+                  "cmp": "le",
+                  "offsetMs": -9007199254740992
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
+      }
+    },
+    {
+      "name": "a guard constant that is not an integer is a bad request",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "fact_compare",
+                  "target": "order:quantity",
+                  "cmp": "le",
+                  "value": 1.5
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
+      }
+    },
+    {
+      "name": "fact_compare without value is a bad request",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "fact_compare",
+                  "target": "order:quantity",
+                  "cmp": "le"
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
+      }
+    },
+    {
+      "name": "state_age with a target is a bad request",
+      "spec": "flow-spec.md#51-comparison-guards",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "state_age",
+                  "target": "order:quantity",
+                  "cmp": "le",
+                  "ms": 1
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
+      }
+    },
+    {
+      "name": "a float bound is a bad request",
+      "spec": "flow-spec.md#21-fact-types",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1.5
+          }
+        }
+      },
+      "expect": {
+        "status": "BAD_REQUEST"
       }
     }
   ]

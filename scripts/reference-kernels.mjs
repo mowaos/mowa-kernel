@@ -81,7 +81,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (args.includes("--replay")) {
       const run = spawnSync(process.execPath, ["--test", "js-smoke/verify-spec.mjs", "js-smoke/verify-conformance.mjs"], {
         cwd: root,
-        env: { ...process.env, MOWA_WASM_PKG: dir },
+        // Each format replays its own vector set (docs/vectors/<set>).
+        env: { ...process.env, MOWA_WASM_PKG: dir, MOWA_VECTORS_DIR: join(root, pin.vectors) },
         stdio: "inherit",
       });
       if (run.status !== 0) fail(`the vectors do not replay under the ${pin.format} reference kernel ${pin.release}.`);

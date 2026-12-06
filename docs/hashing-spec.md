@@ -207,14 +207,11 @@ the decision followed from its inputs.
 ## 7. Worked example
 
 [`docs/vectors/basic-approval.json`](vectors/basic-approval.json) contains a complete
-example: a three-node flow, a `start`, and an `advance` that supplies one declared fact
+example (the draft.1 version is in [`docs/vectors/draft.1/`](vectors/draft.1/basic-approval.json)): a three-node flow, a `start`, and an `advance` that supplies one declared fact
 (`check:screening = PASS`) and one undeclared fact (`other:ignored`), which is dropped.
-Selected values from the `advance` commit, as written by the draft.1 reference kernel.
-Every release that writes draft.1 gives the same values. Under draft.2 the session
-gains `stateEnteredAt` and both records name the new format, so `resultHash` and
-`prevResultHash` change; `flowHash`, `factsHash`, `decisionHash`, `transitionId`,
-`outbox[0].id` and `dedupKey` do not. The draft.2 values are added with the 0.14 kernel
-and its vectors.
+Selected values from the `advance` commit. Every release that writes the format gives
+the same values. Between draft.1 and draft.2 only `resultHash` and `prevResultHash`
+differ: the session gains `stateEnteredAt` and both records name the new format.
 
 | Value | Result |
 | --- | --- |
@@ -224,8 +221,10 @@ and its vectors.
 | `transitionId` | `tr_c5b6503a2a15d6660016a3fd6310fc52` |
 | `outbox[0].id` | `04b21541a7a888837f56a882c01cd45b` |
 | `dedupKey` | `f289372b7b72bd4a59aa7e85d5c96566e7b5b49c781c2a1122decbb8a4970452` |
-| `resultHash` (record format `mowa.record/1-draft.1`) | `5ddd0e3f1bc2e03e00ef504d02a2e2536cf663542f3555ded5a114ce2d887e62` |
-| `prevResultHash` (= start's `resultHash`) | `3ab5f215536e37a14dc4dd61436a71f844666ce2281dad90346010b07a48ee11` |
+| `resultHash`, draft.2 | `0edcdac3b9d462776efae34c94a9372fc05820d2b997d789c28007417c60e10d` |
+| `prevResultHash` (= start's `resultHash`), draft.2 | `370af8de3f4a2649169d56420ce9bac563c8c357200786c0a9fe191c061fb0e5` |
+| `resultHash`, draft.1 | `5ddd0e3f1bc2e03e00ef504d02a2e2536cf663542f3555ded5a114ce2d887e62` |
+| `prevResultHash`, draft.1 | `3ab5f215536e37a14dc4dd61436a71f844666ce2281dad90346010b07a48ee11` |
 
 ## 8. Reproducible builds
 

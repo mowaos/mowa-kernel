@@ -70,6 +70,17 @@ pub enum KernelError {
         fact: String,
         status: String,
     },
+    /// A declared fact's value has the wrong kind or is out of bounds (since 0.14).
+    /// `reason`: `not_string`, `not_integer` or `out_of_range`.
+    InvalidFactValue {
+        fact: String,
+        reason: String,
+    },
+    /// A comparison's sum or difference does not fit in a signed 64-bit integer
+    /// (since 0.14). Never a wrap or a saturation.
+    GuardOverflow {
+        op: String,
+    },
     MissingRequiredFact {
         fact: String,
     },

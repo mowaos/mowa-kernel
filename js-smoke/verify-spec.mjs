@@ -7,12 +7,10 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { check, expectedHashes, resultHashOf } from "./spec-lib.mjs";
+import { check, expectedHashes, expectedStateEnteredAt, resultHashOf, vectorsDir } from "./spec-lib.mjs";
 
 const require = createRequire(import.meta.url);
-const vector = JSON.parse(
-  readFileSync(new URL("../docs/vectors/basic-approval.json", import.meta.url), "utf8"),
-);
+const vector = JSON.parse(readFileSync(new URL("basic-approval.json", vectorsDir), "utf8"));
 
 const { inputs, outputs } = vector;
 
@@ -29,6 +27,12 @@ test("spec: advance hashes recompute without the kernel", () => {
   check(outputs.advance, expectedHashes("advance", sessionId, 0, a.event, a.facts, a.ctx, inputs.flow));
   assert.equal(resultHashOf(outputs.advance), outputs.advance.audit.resultHash, "resultHash");
   assert.equal(outputs.advance.audit.prevResultHash, outputs.start.audit.resultHash, "hash chain link");
+});
+
+test("spec: stateEnteredAt follows the rule of kernel-spec.md, section 4", { skip: vector.format === "mowa.record/1-draft.1" }, () => {
+  const { start, advance } = outputs;
+  assert.equal(start.newSession.stateEnteredAt, expectedStateEnteredAt(null, start.newSession.state, inputs.start.ctx.asOf));
+  assert.equal(advance.newSession.stateEnteredAt, expectedStateEnteredAt(start.newSession, advance.newSession.state, inputs.advance.ctx.asOf));
 });
 
 test("regression: the built kernel reproduces the vector's commits exactly", () => {

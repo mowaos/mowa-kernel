@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use mowa_canon::Value;
-use serde::{Deserialize, Serialize};
+use serde::de::{self, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -34,6 +35,11 @@ pub struct WorkflowSession {
     pub version: u64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// `asOf` of the step that moved the session into its current state (since 0.14,
+    /// format draft.2). A step that stays in the same state leaves it unchanged. Absent
+    /// in draft.1 sessions, which `advance` refuses by format before reading it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_entered_at: Option<i64>,
     /// Cryptographic audit hash chain pointer: records the `result_hash` of the commit that
     /// produced this session version. Set after computing `audit.result_hash`.
     /// Verifiers must blank both `audit.result_hash` and `session.last_result_hash` before recomputing.
@@ -86,13 +92,71 @@ pub struct DecisionContext {
     pub context_refs: BTreeMap<String, String>,
 }
 
-/// Categorical fact statuses supplied by the host. Keys are flow-declared fact names,
-/// and values are allowed categorical status strings (e.g. "entity:status" -> "VERIFIED").
+/// A fact value: a status string, or (since 0.14) a signed 64-bit integer. Any other
+/// JSON value is refused when the request is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactValue {
+    Status(String),
+    Int(i64),
+}
+
+impl Serialize for FactValue {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            FactValue::Status(v) => s.serialize_str(v),
+            FactValue::Int(i) => s.serialize_i64(*i),
+        }
+    }
+}
+
+struct FactValueVisitor;
+
+impl Visitor<'_> for FactValueVisitor {
+    type Value = FactValue;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a fact value: a string or an integer")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<FactValue, E> {
+        Ok(FactValue::Status(v.to_owned()))
+    }
+    fn visit_string<E: de::Error>(self, v: String) -> Result<FactValue, E> {
+        Ok(FactValue::Status(v))
+    }
+    fn visit_i64<E: de::Error>(self, i: i64) -> Result<FactValue, E> {
+        Ok(FactValue::Int(i))
+    }
+    fn visit_u64<E: de::Error>(self, u: u64) -> Result<FactValue, E> {
+        i64::try_from(u)
+            .map(FactValue::Int)
+            .map_err(|_| E::custom("fact value outside the signed 64-bit range"))
+    }
+}
+
+impl<'de> Deserialize<'de> for FactValue {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(FactValueVisitor)
+    }
+}
+
+impl From<&str> for FactValue {
+    fn from(s: &str) -> Self {
+        FactValue::Status(s.to_owned())
+    }
+}
+
+impl From<i64> for FactValue {
+    fn from(i: i64) -> Self {
+        FactValue::Int(i)
+    }
+}
+
+/// Facts supplied by the host. Keys are flow-declared fact names; values are statuses
+/// (e.g. "entity:status" -> "VERIFIED") or integers (e.g. "case:due_at" -> epoch ms).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecisionFacts {
     #[serde(default)]
-    pub facts: BTreeMap<String, String>,
+    pub facts: BTreeMap<String, FactValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

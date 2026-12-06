@@ -263,11 +263,24 @@ pub fn load_flow_json_impl(input: &str) -> String {
     to_json(&response)
 }
 
+/// A session of this kernel's format must carry `stateEnteredAt` (kernel-spec.md,
+/// section 2.4). A session of another format is left to the kernel's format check, so
+/// it gets `UNSUPPORTED_FORMAT`, not `BAD_REQUEST`.
+fn session_fields_checked(session: &WorkflowSession) -> Result<(), Response> {
+    if session.format == mowa_core::RECORD_FORMAT && session.state_entered_at.is_none() {
+        return Err(Response::bad_request(
+            "missing field `stateEnteredAt` in a session of this format",
+        ));
+    }
+    Ok(())
+}
+
 pub fn advance_json_impl(input: &str) -> String {
     let response = match serde_json::from_str::<AdvanceRequest>(input) {
         Err(e) => Response::bad_request(e),
         Ok(req) => {
             match event_identifiers_checked(&req.event)
+                .and_then(|()| session_fields_checked(&req.session))
                 .and_then(|()| inline_flow_checked(input, &req.flow))
                 .and_then(|()| resolve_flow(req.flow))
             {

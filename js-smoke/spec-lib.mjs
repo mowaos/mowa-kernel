@@ -1,6 +1,8 @@
 // Independent implementation of docs/hashing-spec.md in plain JavaScript, with no
 // kernel code. Shared by the spec and conformance tests.
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
 // Canonical JSON (RFC 8785 subset): sorted keys (UTF-16 order, which is JS's default
@@ -18,6 +20,35 @@ export const H = (x) => createHash("sha256").update(canon(x), "utf8").digest("he
 // Sets (startActors, allowedActors): duplicates removed, sorted by UTF-8 bytes (section 3).
 const sortedSet = (xs) => [...new Set(xs)].sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
 
+// The vector set to run: docs/vectors (the current format) by default, or another
+// format's set, e.g. docs/vectors/draft.1 under that format's reference kernel.
+export const vectorsDir = process.env.MOWA_VECTORS_DIR
+  ? pathToFileURL(resolve(process.env.MOWA_VECTORS_DIR) + "/")
+  : new URL("../docs/vectors/", import.meta.url);
+
+// A guard with defaults applied: asof_compare is hashed with offsetMs (section 4.1).
+function guardContent(g) {
+  if (g === null || g === undefined) return null;
+  switch (g.op) {
+    case "all_of":
+    case "any_of":
+      return { ...g, guards: g.guards.map(guardContent) };
+    case "not":
+      return { ...g, guard: guardContent(g.guard) };
+    case "asof_compare":
+      return { offsetMs: 0, ...g };
+    default:
+      return g;
+  }
+}
+
+// stateEnteredAt after a step (kernel-spec.md, sections 3 and 4): asOf on start and on
+// a change of state, unchanged when the session stays where it was.
+export function expectedStateEnteredAt(prevSession, newState, asOf) {
+  if (prevSession === null) return asOf;
+  return newState === prevSession.state ? prevSession.stateEnteredAt : asOf;
+}
+
 // A flow as the kernel sees it after defaults are applied (spec section 4.1).
 export function flowContent(f) {
   const nodes = {};
@@ -27,7 +58,7 @@ export function flowContent(f) {
       transitions[key] = {
         to: t.to,
         allowedActors: sortedSet(t.allowedActors),
-        guard: t.guard ?? null,
+        guard: guardContent(t.guard),
         onGuardFail: t.onGuardFail ?? null,
       };
     }

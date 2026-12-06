@@ -6,14 +6,15 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { H, IDENTIFIER, check, expectedHashes, flowContent, resultHashOf } from "./spec-lib.mjs";
+import { H, IDENTIFIER, check, expectedHashes, expectedStateEnteredAt, flowContent, resultHashOf, vectorsDir } from "./spec-lib.mjs";
 
 const require = createRequire(import.meta.url);
 const pkgDir = process.env.MOWA_WASM_PKG ?? new URL("../pkg/", import.meta.url).pathname;
 const kernel = require(`${pkgDir}/mowa_wasm.js`);
 const read = (p) => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
-const conformance = read("../docs/vectors/kernel-conformance.json");
-const validation = read("../docs/vectors/flow-validation.json");
+const readVector = (name) => JSON.parse(readFileSync(new URL(name, vectorsDir), "utf8"));
+const conformance = readVector("kernel-conformance.json");
+const validation = readVector("flow-validation.json");
 const schema = read("../docs/schemas/flow.schema.json");
 const call = (fn, req) => JSON.parse(fn(JSON.stringify(req)));
 
@@ -139,6 +140,12 @@ for (const c of conformance.cases) {
       assert.equal(commit.newSession.version, expect.version, `${label} version`);
       if ("fromState" in expect) assert.equal(commit.audit.fromState, expect.fromState, `${label} fromState`);
       if ("guardFailed" in expect) assert.equal(commit.audit.guardFailed, expect.guardFailed, `${label} guardFailed`);
+      if ("stateEnteredAt" in expect) assert.equal(commit.newSession.stateEnteredAt, expect.stateEnteredAt, `${label} stateEnteredAt`);
+      if (conformance.format !== "mowa.record/1-draft.1") {
+        // Independently: the rule of kernel-spec.md, section 4.
+        const prev = step.call === "start" ? null : mergePatch(session, step.sessionPatch ?? {});
+        assert.equal(commit.newSession.stateEnteredAt, expectedStateEnteredAt(prev, commit.newSession.state, ctx.asOf), `${label} stateEnteredAt rule`);
+      }
       if ("outbox" in expect) assert.deepEqual(commit.outbox.map((e) => e.kind), expect.outbox, `${label} outbox kinds`);
       if ("transitionIdDiffersFromStep" in expect) {
         assert.notEqual(commit.audit.transitionId, results[expect.transitionIdDiffersFromStep].transitionId, `${label} transitionId`);
@@ -210,5 +217,5 @@ test("docs: the flow-spec AI approval pattern is the flow the conformance cases 
 
 test("schema: the conformance flow and the hashing example flow match the schema", () => {
   assert.ok(valid(schema, conformance.flow));
-  assert.ok(valid(schema, read("../docs/vectors/basic-approval.json").inputs.flow));
+  assert.ok(valid(schema, readVector("basic-approval.json").inputs.flow));
 });

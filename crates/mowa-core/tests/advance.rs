@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use mowa_core::{
     advance, advance_dedup_key, start, start_dedup_key, AdvanceInput, CanonicalEvent, Commit,
-    DecisionContext, DecisionFacts, KernelError, StartInput, WorkflowSession,
+    DecisionContext, DecisionFacts, FactValue, KernelError, StartInput, WorkflowSession,
 };
 use mowa_flow::{FlowDefinition, FlowStatus, ValidatedFlow};
 use proptest::prelude::*;
@@ -66,7 +66,7 @@ fn session_on(flow: &ValidatedFlow, state: &str) -> WorkflowSession {
     serde_json::from_value(json!({
         "id": "S1", "format": mowa_core::RECORD_FORMAT, "caseId": "C1", "workflowId": "TEST_FLOW", "workflowVersion": "1",
         "flowHash": flow.content_hash(),
-        "state": state, "variables": {}, "version": 7, "createdAt": 0, "updatedAt": 0
+        "state": state, "variables": {}, "version": 7, "createdAt": 0, "updatedAt": 0, "stateEnteredAt": 0
     }))
     .unwrap()
 }
@@ -94,7 +94,12 @@ fn ctx(as_of: i64) -> DecisionContext {
 }
 
 fn facts(m: BTreeMap<String, String>) -> DecisionFacts {
-    DecisionFacts { facts: m }
+    DecisionFacts {
+        facts: m
+            .into_iter()
+            .map(|(k, v)| (k, FactValue::Status(v)))
+            .collect(),
+    }
 }
 
 fn conflicted() -> DecisionFacts {

@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use mowa_canon::{canonical_hash, hash_of, to_value, Value};
-use mowa_flow::{FlowDefinition, FlowNode, FlowStatus, ValidatedFlow};
+use mowa_flow::{FactDeclaration, FlowDefinition, FlowNode, FlowStatus, ValidatedFlow};
 
 use crate::error::KernelError;
-use crate::guard::eval_guard;
+use crate::guard::{eval_guard, GuardEnv};
 use crate::ids;
 use crate::types::{
-    CanonicalEvent, Commit, DecisionContext, DecisionFacts, SideEffect, TransitionAudit,
+    CanonicalEvent, Commit, DecisionContext, DecisionFacts, FactValue, SideEffect, TransitionAudit,
     WorkflowSession,
 };
 use crate::{KERNEL_VERSION, RECORD_FORMAT};
@@ -79,6 +79,7 @@ pub fn start(input: StartInput<'_>) -> Result<Commit, KernelError> {
         version: 0,
         created_at: ctx.as_of,
         updated_at: ctx.as_of,
+        state_entered_at: Some(ctx.as_of),
         last_result_hash: None,
     };
     let no_facts = DecisionFacts::default();
@@ -113,6 +114,13 @@ pub fn advance(input: AdvanceInput<'_>) -> Result<Commit, KernelError> {
             kernel: RECORD_FORMAT.to_owned(),
         });
     }
+    // A session of this format always has `stateEnteredAt`. The JSON interface refuses
+    // one without it as BAD_REQUEST before the kernel runs; a direct caller gets this.
+    let state_entered_at = session
+        .state_entered_at
+        .ok_or_else(|| KernelError::Serialization {
+            reason: "a session of this format must have stateEnteredAt".to_owned(),
+        })?;
     if def.status == FlowStatus::Draft {
         return Err(not_active(def));
     }
@@ -142,15 +150,10 @@ pub fn advance(input: AdvanceInput<'_>) -> Result<Commit, KernelError> {
         });
     }
 
-    // Validate declared fact statuses for all provided facts
-    for (fact_key, status) in &facts.facts {
-        if let Some(allowed) = def.declared_facts.get(fact_key) {
-            if !allowed.contains(status) {
-                return Err(KernelError::InvalidFactStatus {
-                    fact: fact_key.clone(),
-                    status: status.clone(),
-                });
-            }
+    // Check every supplied, declared fact against its declaration, in name order.
+    for (fact_key, value) in &facts.facts {
+        if let Some(decl) = def.declared_facts.get(fact_key) {
+            check_fact(fact_key, decl, value)?;
         }
     }
 
@@ -199,10 +202,18 @@ pub fn advance(input: AdvanceInput<'_>) -> Result<Commit, KernelError> {
         check_guard_facts_present(g, &def.declared_facts, &filtered_facts)?;
     }
 
+    let env = GuardEnv {
+        facts: &filtered_facts,
+        as_of: ctx.as_of,
+        state_entered_at,
+    };
+    let guard_true = match &transition.guard {
+        None => true,
+        Some(g) => eval_guard(g, &env)?,
+    };
     let (target, guard_failed): (&String, bool) = match &transition.guard {
-        None => (&transition.to, false),
-        Some(g) if eval_guard(g, &filtered_facts) => (&transition.to, false),
-        Some(_) => match &transition.on_guard_fail {
+        _ if guard_true => (&transition.to, false),
+        _ => match &transition.on_guard_fail {
             Some(fallback) => (fallback, true),
             None => {
                 return Err(KernelError::GuardNotSatisfied {
@@ -226,6 +237,9 @@ pub fn advance(input: AdvanceInput<'_>) -> Result<Commit, KernelError> {
         .checked_add(1)
         .ok_or(KernelError::VersionOverflow)?;
     new_session.updated_at = ctx.as_of;
+    if *target != session.state {
+        new_session.state_entered_at = Some(ctx.as_of);
+    }
 
     build_commit(Step {
         prev: Some(session),
@@ -348,13 +362,41 @@ fn build_commit(step: Step<'_>) -> Result<Commit, KernelError> {
     })
 }
 
+/// Advance check 6 for one supplied, declared fact (kernel-spec.md, section 4).
+fn check_fact(name: &str, decl: &FactDeclaration, value: &FactValue) -> Result<(), KernelError> {
+    let invalid = |reason: &str| KernelError::InvalidFactValue {
+        fact: name.to_owned(),
+        reason: reason.to_owned(),
+    };
+    match (decl, value) {
+        (FactDeclaration::Statuses(allowed), FactValue::Status(status)) => {
+            if allowed.contains(status) {
+                Ok(())
+            } else {
+                Err(KernelError::InvalidFactStatus {
+                    fact: name.to_owned(),
+                    status: status.clone(),
+                })
+            }
+        }
+        (FactDeclaration::Statuses(_), FactValue::Int(_)) => Err(invalid("not_string")),
+        (FactDeclaration::Int(_), FactValue::Status(_)) => Err(invalid("not_integer")),
+        (FactDeclaration::Int(_), FactValue::Int(i)) => match decl.int_bounds() {
+            Ok(Some((min, max))) if (min..=max).contains(i) => Ok(()),
+            _ => Err(invalid("out_of_range")),
+        },
+    }
+}
+
 fn check_guard_facts_present(
     guard: &mowa_flow::Guard,
-    declared_facts: &BTreeMap<String, Vec<String>>,
+    declared_facts: &BTreeMap<String, FactDeclaration>,
     facts: &DecisionFacts,
 ) -> Result<(), KernelError> {
     match guard {
-        mowa_flow::Guard::StatusIs { target, .. } => {
+        mowa_flow::Guard::StatusIs { target, .. }
+        | mowa_flow::Guard::FactCompare { target, .. }
+        | mowa_flow::Guard::AsofCompare { target, .. } => {
             if !facts.facts.contains_key(target) {
                 return Err(KernelError::MissingRequiredFact {
                     fact: target.clone(),
@@ -363,9 +405,13 @@ fn check_guard_facts_present(
             Ok(())
         }
         mowa_flow::Guard::NoneWithStatus { prefix, .. } => {
-            // Every declared fact starting with `prefix` must be present
-            for declared_key in declared_facts.keys() {
-                if declared_key.starts_with(prefix) && !facts.facts.contains_key(declared_key) {
+            // Every declared status fact starting with `prefix` must be present;
+            // integer facts have no status and are skipped.
+            for (declared_key, decl) in declared_facts {
+                if declared_key.starts_with(prefix.as_str())
+                    && !decl.is_int()
+                    && !facts.facts.contains_key(declared_key)
+                {
                     return Err(KernelError::MissingRequiredFact {
                         fact: declared_key.clone(),
                     });
@@ -380,6 +426,7 @@ fn check_guard_facts_present(
             Ok(())
         }
         mowa_flow::Guard::Not { guard } => check_guard_facts_present(guard, declared_facts, facts),
+        mowa_flow::Guard::StateAge { .. } => Ok(()),
     }
 }
 

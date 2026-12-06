@@ -16,7 +16,7 @@ mod types;
 
 pub use advance::{advance, start, AdvanceInput, StartInput};
 pub use error::KernelError;
-pub use guard::eval_guard;
+pub use guard::{eval_guard, GuardEnv};
 pub use ids::{advance_dedup_key, start_dedup_key};
 pub use types::*;
 
@@ -26,4 +26,4 @@ pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The record format this kernel writes (hashing-spec.md, section 9). Covered by every
 /// `result_hash`. Changes only when a formula or the meaning of a step changes; a release
 /// that changes no decision keeps it.
-pub const RECORD_FORMAT: &str = "mowa.record/1-draft.1";
+pub const RECORD_FORMAT: &str = "mowa.record/1-draft.2";

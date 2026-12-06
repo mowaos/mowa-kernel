@@ -12,8 +12,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use mowa_canon::{hash_of, CanonError, Value};
-use serde::{Deserialize, Serialize};
+use mowa_canon::{hash_of, CanonError, Value, MAX_SAFE_INT};
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Maximum nesting of a guard expression (bounds recursion, incl. inside WASM).
 pub const MAX_GUARD_DEPTH: usize = 16;
@@ -53,9 +54,68 @@ pub enum FlowStatus {
     Deprecated,
 }
 
-/// Small, total, non-Turing-complete predicate language evaluated over
-/// categorical fact statuses (statuses only: no personal data enters the kernel).
-/// `AllOf([])` is true; `AnyOf([])` is false.
+/// Comparator of the comparison guards (flow-spec.md, section 5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cmp {
+    Lt,
+    Le,
+    Eq,
+    Ne,
+    Ge,
+    Gt,
+}
+
+impl Cmp {
+    /// `left cmp right`.
+    pub fn holds(self, left: i64, right: i64) -> bool {
+        match self {
+            Cmp::Lt => left < right,
+            Cmp::Le => left <= right,
+            Cmp::Eq => left == right,
+            Cmp::Ne => left != right,
+            Cmp::Ge => left >= right,
+            Cmp::Gt => left > right,
+        }
+    }
+}
+
+/// A guard constant: an integer within ±(2^53 − 1). Anything else is refused when the
+/// flow is read (`BAD_REQUEST`), as for integers in effect payloads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct SafeInt(pub i64);
+
+impl<'de> Deserialize<'de> for SafeInt {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let i = i64::deserialize(d)?;
+        if (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&i) {
+            Ok(SafeInt(i))
+        } else {
+            Err(de::Error::custom("integer outside +/-(2^53-1)"))
+        }
+    }
+}
+
+/// A `state_age` constant: an integer from 0 to 2^53 − 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct SafeMs(pub i64);
+
+impl<'de> Deserialize<'de> for SafeMs {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let i = i64::deserialize(d)?;
+        if (0..=MAX_SAFE_INT).contains(&i) {
+            Ok(SafeMs(i))
+        } else {
+            Err(de::Error::custom("ms must be an integer from 0 to 2^53-1"))
+        }
+    }
+}
+
+/// Small, total, non-Turing-complete predicate language evaluated over the declared
+/// facts and, for the comparison ops (since 0.14), the step's `asOf` and the session's
+/// `stateEnteredAt`. `AllOf([])` is true; `AnyOf([])` is false.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "op",
@@ -84,6 +144,237 @@ pub enum Guard {
         prefix: String,
         status: String,
     },
+    /// `facts[target] cmp value`, on an integer fact.
+    FactCompare {
+        target: String,
+        cmp: Cmp,
+        value: SafeInt,
+    },
+    /// `asOf cmp facts[target] + offsetMs`, on an integer fact. Hashed with `offsetMs`
+    /// present (0 when absent).
+    AsofCompare {
+        target: String,
+        cmp: Cmp,
+        #[serde(default)]
+        offset_ms: SafeInt,
+    },
+    /// `asOf - stateEnteredAt cmp ms`.
+    StateAge {
+        cmp: Cmp,
+        ms: SafeMs,
+    },
+}
+
+impl Guard {
+    /// The `op` name, as written in a flow.
+    pub fn op(&self) -> &'static str {
+        match self {
+            Guard::AllOf { .. } => "all_of",
+            Guard::AnyOf { .. } => "any_of",
+            Guard::Not { .. } => "not",
+            Guard::StatusIs { .. } => "status_is",
+            Guard::NoneWithStatus { .. } => "none_with_status",
+            Guard::FactCompare { .. } => "fact_compare",
+            Guard::AsofCompare { .. } => "asof_compare",
+            Guard::StateAge { .. } => "state_age",
+        }
+    }
+}
+
+/// A JSON value inside an integer type object, kept as written so that validation can
+/// say what is wrong with it (`BAD_FACT_TYPE`). Numbers are signed 64-bit integers;
+/// floats are refused when the flow is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RawValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Str(String),
+    Array(Vec<RawValue>),
+    Object(BTreeMap<String, RawValue>),
+}
+
+impl Serialize for RawValue {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            RawValue::Null => s.serialize_unit(),
+            RawValue::Bool(b) => s.serialize_bool(*b),
+            RawValue::Int(i) => s.serialize_i64(*i),
+            RawValue::Str(x) => s.serialize_str(x),
+            RawValue::Array(a) => s.collect_seq(a),
+            RawValue::Object(m) => s.collect_map(m),
+        }
+    }
+}
+
+struct RawVisitor;
+
+impl<'de> Visitor<'de> for RawVisitor {
+    type Value = RawValue;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value whose numbers are integers")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<RawValue, E> {
+        Ok(RawValue::Null)
+    }
+    fn visit_none<E: de::Error>(self) -> Result<RawValue, E> {
+        Ok(RawValue::Null)
+    }
+    fn visit_bool<E: de::Error>(self, b: bool) -> Result<RawValue, E> {
+        Ok(RawValue::Bool(b))
+    }
+    fn visit_i64<E: de::Error>(self, i: i64) -> Result<RawValue, E> {
+        Ok(RawValue::Int(i))
+    }
+    fn visit_u64<E: de::Error>(self, u: u64) -> Result<RawValue, E> {
+        i64::try_from(u)
+            .map(RawValue::Int)
+            .map_err(|_| E::custom("integer outside the signed 64-bit range"))
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<RawValue, E> {
+        Err(E::custom("floating-point numbers are not permitted"))
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<RawValue, E> {
+        Ok(RawValue::Str(v.to_owned()))
+    }
+    fn visit_string<E: de::Error>(self, v: String) -> Result<RawValue, E> {
+        Ok(RawValue::Str(v))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<RawValue, A::Error> {
+        let mut out = Vec::new();
+        while let Some(v) = seq.next_element::<RawValue>()? {
+            out.push(v);
+        }
+        Ok(RawValue::Array(out))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<RawValue, A::Error> {
+        let mut out = BTreeMap::new();
+        while let Some((k, v)) = map.next_entry::<String, RawValue>()? {
+            out.insert(k, v);
+        }
+        Ok(RawValue::Object(out))
+    }
+}
+
+impl<'de> Deserialize<'de> for RawValue {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(RawVisitor)
+    }
+}
+
+/// One entry of `declaredFacts` (flow-spec.md, section 2.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FactDeclaration {
+    /// A status fact: its allowed statuses.
+    Statuses(Vec<String>),
+    /// An integer fact (since 0.14): the type object as written. Valid when it is
+    /// exactly `{"type": "int", "min": m, "max": n}` with safe integers `m <= n`
+    /// (see [`FactDeclaration::int_bounds`]).
+    Int(BTreeMap<String, RawValue>),
+}
+
+/// Why an integer type object is malformed, in the order the reasons are checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadFactType {
+    Type,
+    MissingBound,
+    BoundNotInteger,
+    BoundOutOfRange,
+    MinAboveMax,
+    ExtraField,
+}
+
+impl BadFactType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BadFactType::Type => "type",
+            BadFactType::MissingBound => "missing_bound",
+            BadFactType::BoundNotInteger => "bound_not_integer",
+            BadFactType::BoundOutOfRange => "bound_out_of_range",
+            BadFactType::MinAboveMax => "min_above_max",
+            BadFactType::ExtraField => "extra_field",
+        }
+    }
+}
+
+impl FactDeclaration {
+    /// The allowed statuses of a status fact; `None` for an integer fact.
+    pub fn statuses(&self) -> Option<&[String]> {
+        match self {
+            FactDeclaration::Statuses(s) => Some(s),
+            FactDeclaration::Int(_) => None,
+        }
+    }
+
+    pub fn is_int(&self) -> bool {
+        matches!(self, FactDeclaration::Int(_))
+    }
+
+    /// `(min, max)` of a well-formed integer declaration, or the first reason it is
+    /// malformed. `Ok(None)` for a status fact.
+    pub fn int_bounds(&self) -> Result<Option<(i64, i64)>, BadFactType> {
+        let FactDeclaration::Int(fields) = self else {
+            return Ok(None);
+        };
+        if fields.get("type") != Some(&RawValue::Str("int".to_owned())) {
+            return Err(BadFactType::Type);
+        }
+        let (Some(min), Some(max)) = (fields.get("min"), fields.get("max")) else {
+            return Err(BadFactType::MissingBound);
+        };
+        let (RawValue::Int(min), RawValue::Int(max)) = (min, max) else {
+            return Err(BadFactType::BoundNotInteger);
+        };
+        let safe = -MAX_SAFE_INT..=MAX_SAFE_INT;
+        if !safe.contains(min) || !safe.contains(max) {
+            return Err(BadFactType::BoundOutOfRange);
+        }
+        if min > max {
+            return Err(BadFactType::MinAboveMax);
+        }
+        if fields.len() != 3 {
+            return Err(BadFactType::ExtraField);
+        }
+        Ok(Some((*min, *max)))
+    }
+}
+
+impl Serialize for FactDeclaration {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            FactDeclaration::Statuses(v) => v.serialize(s),
+            FactDeclaration::Int(m) => m.serialize(s),
+        }
+    }
+}
+
+struct DeclVisitor;
+
+impl<'de> Visitor<'de> for DeclVisitor {
+    type Value = FactDeclaration;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an array of statuses or an integer type object")
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<FactDeclaration, A::Error> {
+        let mut out = Vec::new();
+        while let Some(v) = seq.next_element::<String>()? {
+            out.push(v);
+        }
+        Ok(FactDeclaration::Statuses(out))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<FactDeclaration, A::Error> {
+        let mut out = BTreeMap::new();
+        while let Some((k, v)) = map.next_entry::<String, RawValue>()? {
+            out.insert(k, v);
+        }
+        Ok(FactDeclaration::Int(out))
+    }
+}
+
+impl<'de> Deserialize<'de> for FactDeclaration {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(DeclVisitor)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,10 +432,10 @@ pub struct FlowDefinition {
     pub start_actors: BTreeSet<String>,
     #[serde(default)]
     pub description: Option<String>,
-    /// Declared facts and their permitted categorical status values.
-    /// Guarantees that typos in fact names or status values are rejected at validation time.
+    /// Declared facts: the allowed statuses of a status fact, or the bounds of an
+    /// integer fact. Typos in fact names or status values are rejected at validation time.
     #[serde(default)]
-    pub declared_facts: BTreeMap<String, Vec<String>>,
+    pub declared_facts: BTreeMap<String, FactDeclaration>,
     pub nodes: BTreeMap<String, FlowNode>,
     // ---- lifecycle fields: not part of the content hash --------------------------
     pub effective_from: i64,
@@ -222,6 +513,18 @@ pub enum FlowError {
         prefix: String,
         status: String,
     },
+    /// A guard reads a fact of the other kind (since 0.14).
+    FactKindMismatch {
+        from: String,
+        event: String,
+        fact: String,
+        op: String,
+    },
+    /// A malformed integer type object (since 0.14); `reason` as [`BadFactType`].
+    BadFactType {
+        fact: String,
+        reason: String,
+    },
     DeadEnd {
         node: String,
     },
@@ -290,7 +593,7 @@ struct FlowContent<'a> {
     start_node: &'a str,
     start_actors: &'a BTreeSet<String>,
     description: &'a Option<String>,
-    declared_facts: &'a BTreeMap<String, Vec<String>>,
+    declared_facts: &'a BTreeMap<String, FactDeclaration>,
     nodes: &'a BTreeMap<String, FlowNode>,
 }
 
@@ -333,10 +636,22 @@ pub fn validate(flow: &FlowDefinition) -> Vec<FlowError> {
         }
     }
 
-    for (key, statuses) in &flow.declared_facts {
+    for (key, decl) in &flow.declared_facts {
         if key.trim().is_empty() {
             errs.push(FlowError::EmptyFactKey);
         }
+        let statuses = match decl {
+            FactDeclaration::Statuses(s) => s,
+            FactDeclaration::Int(_) => {
+                if let Err(reason) = decl.int_bounds() {
+                    errs.push(FlowError::BadFactType {
+                        fact: key.clone(),
+                        reason: reason.as_str().to_owned(),
+                    });
+                }
+                continue;
+            }
+        };
         if statuses.is_empty() {
             errs.push(FlowError::EmptyFactStatuses { fact: key.clone() });
         }
@@ -448,9 +763,9 @@ fn bad_identifiers(flow: &FlowDefinition) -> BTreeSet<(String, String)> {
     for actor in &flow.start_actors {
         check("startActors", actor, true);
     }
-    for (fact, statuses) in &flow.declared_facts {
+    for (fact, decl) in &flow.declared_facts {
         check("fact", fact, true);
-        for status in statuses {
+        for status in decl.statuses().unwrap_or_default() {
             check("status", status, true);
         }
     }
@@ -480,8 +795,11 @@ fn guard_prefixes(g: &Guard, f: &mut impl FnMut(&str)) {
             }
         }
         Guard::Not { guard } => guard_prefixes(guard, f),
-        Guard::StatusIs { .. } => {}
         Guard::NoneWithStatus { prefix, .. } => f(prefix),
+        Guard::StatusIs { .. }
+        | Guard::FactCompare { .. }
+        | Guard::AsofCompare { .. }
+        | Guard::StateAge { .. } => {}
     }
 }
 
@@ -489,9 +807,20 @@ fn validate_guard_facts(
     g: &Guard,
     from: &str,
     event: &str,
-    declared: &BTreeMap<String, Vec<String>>,
+    declared: &BTreeMap<String, FactDeclaration>,
     errs: &mut Vec<FlowError>,
 ) {
+    let undeclared = |fact: &String| FlowError::UndeclaredFact {
+        from: from.to_string(),
+        event: event.to_string(),
+        fact: fact.clone(),
+    };
+    let mismatch = |fact: &String| FlowError::FactKindMismatch {
+        from: from.to_string(),
+        event: event.to_string(),
+        fact: fact.clone(),
+        op: g.op().to_owned(),
+    };
     match g {
         Guard::AllOf { guards } | Guard::AnyOf { guards } => {
             for sub in guards {
@@ -502,14 +831,9 @@ fn validate_guard_facts(
             validate_guard_facts(guard, from, event, declared, errs);
         }
         Guard::StatusIs { target, status } => match declared.get(target) {
-            None => {
-                errs.push(FlowError::UndeclaredFact {
-                    from: from.to_string(),
-                    event: event.to_string(),
-                    fact: target.clone(),
-                });
-            }
-            Some(allowed) => {
+            None => errs.push(undeclared(target)),
+            Some(FactDeclaration::Int(_)) => errs.push(mismatch(target)),
+            Some(FactDeclaration::Statuses(allowed)) => {
                 if !allowed.iter().any(|s| s == status) {
                     errs.push(FlowError::InvalidFactStatus {
                         from: from.to_string(),
@@ -521,7 +845,7 @@ fn validate_guard_facts(
             }
         },
         Guard::NoneWithStatus { prefix, status } => {
-            let matching: Vec<(&String, &Vec<String>)> = declared
+            let matching: Vec<(&String, &FactDeclaration)> = declared
                 .iter()
                 .filter(|(k, _)| k.starts_with(prefix))
                 .collect();
@@ -532,9 +856,13 @@ fn validate_guard_facts(
                     prefix: prefix.clone(),
                 });
             } else {
-                let status_possible = matching
-                    .iter()
-                    .any(|(_, statuses)| statuses.iter().any(|s| s == status));
+                // Integer facts have no status; they never make a status possible.
+                let status_possible = matching.iter().any(|(_, decl)| {
+                    decl.statuses()
+                        .unwrap_or_default()
+                        .iter()
+                        .any(|s| s == status)
+                });
                 if !status_possible {
                     errs.push(FlowError::InvalidFactStatusForPrefix {
                         from: from.to_string(),
@@ -545,6 +873,14 @@ fn validate_guard_facts(
                 }
             }
         }
+        Guard::FactCompare { target, .. } | Guard::AsofCompare { target, .. } => {
+            match declared.get(target) {
+                None => errs.push(undeclared(target)),
+                Some(FactDeclaration::Statuses(_)) => errs.push(mismatch(target)),
+                Some(FactDeclaration::Int(_)) => {}
+            }
+        }
+        Guard::StateAge { .. } => {}
     }
 }
 
