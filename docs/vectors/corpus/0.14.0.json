@@ -1,0 +1,998 @@
+{
+  "format": "mowa.verification-bundle/1",
+  "kernelVersion": "0.14.0",
+  "flows": {
+    "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0": {
+      "id": "CORPUS_APPROVAL",
+      "version": "1.0.0",
+      "status": "ACTIVE",
+      "startNode": "INTAKE",
+      "startActors": [
+        "SYSTEM",
+        "OPERATOR"
+      ],
+      "effectiveFrom": 0,
+      "declaredFacts": {
+        "doc:invoice": [
+          "MISSING",
+          "VERIFIED",
+          "CONFLICTED"
+        ]
+      },
+      "nodes": {
+        "INTAKE": {
+          "id": "INTAKE",
+          "type": "t",
+          "tier": "T1",
+          "onEnter": [
+            {
+              "kind": "EMIT_INTAKE_NOTIFICATION"
+            }
+          ],
+          "transitions": {
+            "SUBMIT_DOCS": {
+              "to": "APPROVED",
+              "allowedActors": [
+                "SYSTEM",
+                "OPERATOR"
+              ],
+              "guard": {
+                "op": "status_is",
+                "target": "doc:invoice",
+                "status": "VERIFIED"
+              },
+              "onGuardFail": "REVIEW"
+            }
+          }
+        },
+        "REVIEW": {
+          "id": "REVIEW",
+          "type": "t",
+          "tier": "T2",
+          "onEnter": [
+            {
+              "kind": "REQUEST_REVIEW",
+              "payload": {
+                "reason": "invoice not verified"
+              }
+            }
+          ],
+          "transitions": {
+            "RESOLVE": {
+              "to": "APPROVED",
+              "allowedActors": [
+                "OPERATOR"
+              ]
+            }
+          }
+        },
+        "APPROVED": {
+          "id": "APPROVED",
+          "type": "t",
+          "tier": "T1",
+          "terminal": true,
+          "onEnter": [
+            {
+              "kind": "EMIT_APPROVED"
+            }
+          ]
+        }
+      }
+    },
+    "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd": {
+      "id": "CORPUS_TIMED",
+      "version": "1.0.0",
+      "status": "ACTIVE",
+      "startNode": "OPEN",
+      "startActors": [
+        "SYSTEM"
+      ],
+      "effectiveFrom": 0,
+      "declaredFacts": {
+        "case:due_at": {
+          "type": "int",
+          "min": 0,
+          "max": 9007199254740991
+        },
+        "order:quantity": {
+          "type": "int",
+          "min": 0,
+          "max": 1000
+        }
+      },
+      "nodes": {
+        "OPEN": {
+          "id": "OPEN",
+          "type": "t",
+          "tier": "T1",
+          "transitions": {
+            "REMIND": {
+              "to": "OPEN",
+              "allowedActors": [
+                "SYSTEM"
+              ]
+            },
+            "EXPIRE": {
+              "to": "ESCALATED",
+              "allowedActors": [
+                "SYSTEM"
+              ],
+              "guard": {
+                "op": "asof_compare",
+                "target": "case:due_at",
+                "cmp": "ge",
+                "offsetMs": 1000
+              },
+              "onGuardFail": "OPEN"
+            },
+            "CHECK": {
+              "to": "READY",
+              "allowedActors": [
+                "SYSTEM"
+              ],
+              "guard": {
+                "op": "all_of",
+                "guards": [
+                  {
+                    "op": "fact_compare",
+                    "target": "order:quantity",
+                    "cmp": "le",
+                    "value": 500
+                  },
+                  {
+                    "op": "state_age",
+                    "cmp": "le",
+                    "ms": 10000
+                  }
+                ]
+              },
+              "onGuardFail": "ESCALATED"
+            }
+          }
+        },
+        "ESCALATED": {
+          "id": "ESCALATED",
+          "type": "t",
+          "tier": "T2",
+          "transitions": {
+            "RESOLVE": {
+              "to": "READY",
+              "allowedActors": [
+                "OPERATOR"
+              ]
+            }
+          }
+        },
+        "READY": {
+          "id": "READY",
+          "type": "t",
+          "tier": "T1",
+          "terminal": true,
+          "onEnter": [
+            {
+              "kind": "EMIT_READY"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "sessions": [
+    {
+      "sessionId": "corpus-a",
+      "steps": [
+        {
+          "call": "start",
+          "event": {
+            "id": "corpus-a-e0",
+            "type": "CASE_STARTED",
+            "source": "corpus",
+            "caseId": "corpus-a",
+            "timestamp": 1000,
+            "idempotencyKey": "corpus-a-k0",
+            "actor": {
+              "type": "SYSTEM",
+              "id": "system:intake-feed"
+            },
+            "payload": {}
+          },
+          "ctx": {
+            "asOf": 1000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.trigger": "system:intake-feed"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-a",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-a",
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "state": "INTAKE",
+              "variables": {},
+              "version": 0,
+              "createdAt": 1000,
+              "updatedAt": 1000,
+              "stateEnteredAt": 1000,
+              "lastResultHash": "53615dd70b0d9129e216768a1f3b54804a5389c1776e12cea69a0fa4212cbee9"
+            },
+            "expectedSessionVersion": null,
+            "audit": {
+              "transitionId": "tr_f160442150fd3b2d6bad17203e39dc8c",
+              "sessionId": "corpus-a",
+              "caseId": "corpus-a",
+              "fromVersion": null,
+              "eventId": "corpus-a-e0",
+              "eventType": "CASE_STARTED",
+              "resolvedKey": null,
+              "fromState": null,
+              "toState": "INTAKE",
+              "guardFailed": false,
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "06546fbc29cfd070c04b12ae9a16be9e8d7a5159507bb043baf3ed4c3d122537",
+              "contextRefs": {
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+                "mowa.trigger": "system:intake-feed"
+              },
+              "factsHash": "69a5a5c3d4a916b9ca4a56f468daac9848ecb661cf2496a3d422ab79cac086da",
+              "actor": {
+                "type": "SYSTEM",
+                "id": "system:intake-feed"
+              },
+              "timestamp": 1000,
+              "prevResultHash": null,
+              "resultHash": "53615dd70b0d9129e216768a1f3b54804a5389c1776e12cea69a0fa4212cbee9"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "c48595dd0a1d0e2ee0eb435d4ab91596adf98b3d1dc9d2047cb655669c731c11",
+            "outbox": [
+              {
+                "id": "1035f1ec117b59ba05a5970124e9ae39",
+                "kind": "EMIT_INTAKE_NOTIFICATION",
+                "payload": null
+              }
+            ]
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "id": "corpus-a-e1",
+            "type": "SUBMIT_DOCS",
+            "source": "corpus",
+            "caseId": "corpus-a",
+            "timestamp": 2000,
+            "idempotencyKey": "corpus-a-k1",
+            "actor": {
+              "type": "OPERATOR",
+              "id": "person:0123456789abcdef"
+            },
+            "payload": {}
+          },
+          "facts": {
+            "facts": {
+              "doc:invoice": "MISSING"
+            }
+          },
+          "ctx": {
+            "asOf": 2000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.auth": "token",
+              "mowa.facts": "file:f4448e3c400fdc382c71e22929230ec4b2fb9fad2eaf3e4dedc5cf94938bdd0c"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-a",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-a",
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "state": "REVIEW",
+              "variables": {},
+              "version": 1,
+              "createdAt": 1000,
+              "updatedAt": 2000,
+              "stateEnteredAt": 2000,
+              "lastResultHash": "53a9a542cb7c07df5a886ac75ea7ce66c7ae2be68b8db4b7d581991be025bb0f"
+            },
+            "expectedSessionVersion": 0,
+            "audit": {
+              "transitionId": "tr_3d11079d601126352ff9ad65c756bf2c",
+              "sessionId": "corpus-a",
+              "caseId": "corpus-a",
+              "fromVersion": 0,
+              "eventId": "corpus-a-e1",
+              "eventType": "SUBMIT_DOCS",
+              "resolvedKey": "SUBMIT_DOCS",
+              "fromState": "INTAKE",
+              "toState": "REVIEW",
+              "guardFailed": true,
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "f1346db53dfd0f2abdb5459686b400cf103da395637eacccf833868c843a0262",
+              "contextRefs": {
+                "mowa.auth": "token",
+                "mowa.facts": "file:f4448e3c400fdc382c71e22929230ec4b2fb9fad2eaf3e4dedc5cf94938bdd0c",
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6"
+              },
+              "factsHash": "f4448e3c400fdc382c71e22929230ec4b2fb9fad2eaf3e4dedc5cf94938bdd0c",
+              "actor": {
+                "type": "OPERATOR",
+                "id": "person:0123456789abcdef"
+              },
+              "timestamp": 2000,
+              "prevResultHash": "53615dd70b0d9129e216768a1f3b54804a5389c1776e12cea69a0fa4212cbee9",
+              "resultHash": "53a9a542cb7c07df5a886ac75ea7ce66c7ae2be68b8db4b7d581991be025bb0f"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "91a72d4b69fdc84cd1ccaf367ff5244b6f3412e81328aa69f0d21e024f458a55",
+            "outbox": [
+              {
+                "id": "59e5959f784d39e49488273faac10841",
+                "kind": "REQUEST_REVIEW",
+                "payload": {
+                  "reason": "invoice not verified"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "id": "corpus-a-e2",
+            "type": "RESOLVE",
+            "source": "corpus",
+            "caseId": "corpus-a",
+            "timestamp": 3000,
+            "idempotencyKey": "corpus-a-k2",
+            "actor": {
+              "type": "OPERATOR",
+              "id": "person:0123456789abcdef"
+            },
+            "payload": {
+              "note": "checked by hand"
+            }
+          },
+          "facts": {
+            "facts": {
+              "doc:invoice": "MISSING"
+            }
+          },
+          "ctx": {
+            "asOf": 3000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.auth": "link=0a1b2c3d4e5f;by=admin"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-a",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-a",
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "state": "APPROVED",
+              "variables": {},
+              "version": 2,
+              "createdAt": 1000,
+              "updatedAt": 3000,
+              "stateEnteredAt": 3000,
+              "lastResultHash": "26b0cc9ff73a81f13a6e64f64b825fabc5f3d8fe3ef50095d22081261d37ff69"
+            },
+            "expectedSessionVersion": 1,
+            "audit": {
+              "transitionId": "tr_dcf521a27b3fbf0aa30f321e8f878127",
+              "sessionId": "corpus-a",
+              "caseId": "corpus-a",
+              "fromVersion": 1,
+              "eventId": "corpus-a-e2",
+              "eventType": "RESOLVE",
+              "resolvedKey": "RESOLVE",
+              "fromState": "REVIEW",
+              "toState": "APPROVED",
+              "guardFailed": false,
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "e928fca120559ae5a7dc48394bc2891fe2890f03b8d2c67def6b4b2f35d2c6d9",
+              "contextRefs": {
+                "mowa.auth": "link=0a1b2c3d4e5f;by=admin",
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6"
+              },
+              "factsHash": "f4448e3c400fdc382c71e22929230ec4b2fb9fad2eaf3e4dedc5cf94938bdd0c",
+              "actor": {
+                "type": "OPERATOR",
+                "id": "person:0123456789abcdef"
+              },
+              "timestamp": 3000,
+              "prevResultHash": "53a9a542cb7c07df5a886ac75ea7ce66c7ae2be68b8db4b7d581991be025bb0f",
+              "resultHash": "26b0cc9ff73a81f13a6e64f64b825fabc5f3d8fe3ef50095d22081261d37ff69"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "e639df63155a65a54ea6184657b6dea304f42fed796d3928e8702235006cb650",
+            "outbox": [
+              {
+                "id": "dd6a45eb9d11fc59a18413520edc6134",
+                "kind": "EMIT_APPROVED",
+                "payload": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sessionId": "corpus-b",
+      "steps": [
+        {
+          "call": "start",
+          "event": {
+            "id": "corpus-b-e0",
+            "type": "CASE_STARTED",
+            "source": "corpus",
+            "caseId": "corpus-b",
+            "timestamp": 1500,
+            "idempotencyKey": "corpus-b-k0",
+            "actor": {
+              "type": "OPERATOR",
+              "id": "person:0123456789abcdef"
+            },
+            "payload": {
+              "ref": "B-1"
+            }
+          },
+          "ctx": {
+            "asOf": 1500,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.auth": "token"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-b",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-b",
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "state": "INTAKE",
+              "variables": {},
+              "version": 0,
+              "createdAt": 1500,
+              "updatedAt": 1500,
+              "stateEnteredAt": 1500,
+              "lastResultHash": "cc77f251d1d343d1caab08fa418414c2eeae5e3edbdbb52d666e681e7b492e0f"
+            },
+            "expectedSessionVersion": null,
+            "audit": {
+              "transitionId": "tr_92d09a1fb1f8c40a11b652c6136e952f",
+              "sessionId": "corpus-b",
+              "caseId": "corpus-b",
+              "fromVersion": null,
+              "eventId": "corpus-b-e0",
+              "eventType": "CASE_STARTED",
+              "resolvedKey": null,
+              "fromState": null,
+              "toState": "INTAKE",
+              "guardFailed": false,
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "73a1978625c69f1c4e1da6becb0de3f0eaaefc8f9a7b950330747ad2ba4e4626",
+              "contextRefs": {
+                "mowa.auth": "token",
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6"
+              },
+              "factsHash": "69a5a5c3d4a916b9ca4a56f468daac9848ecb661cf2496a3d422ab79cac086da",
+              "actor": {
+                "type": "OPERATOR",
+                "id": "person:0123456789abcdef"
+              },
+              "timestamp": 1500,
+              "prevResultHash": null,
+              "resultHash": "cc77f251d1d343d1caab08fa418414c2eeae5e3edbdbb52d666e681e7b492e0f"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "b24d8a59b7ed1259cd28ef71c93166cd43829feb727c3424a7e302acbb3b351c",
+            "outbox": [
+              {
+                "id": "b3b4b469a20bc03504b7307dcc4aa365",
+                "kind": "EMIT_INTAKE_NOTIFICATION",
+                "payload": null
+              }
+            ]
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "id": "corpus-b-e1",
+            "type": "SUBMIT_DOCS",
+            "source": "corpus",
+            "caseId": "corpus-b",
+            "timestamp": 4000,
+            "idempotencyKey": "corpus-b-k1",
+            "actor": {
+              "type": "SYSTEM",
+              "id": "timer:submit-check"
+            },
+            "payload": {}
+          },
+          "facts": {
+            "facts": {
+              "doc:invoice": "VERIFIED"
+            }
+          },
+          "ctx": {
+            "asOf": 4000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.trigger": "timer:submit-check",
+              "mowa.facts": "file:a25ea8adfaf6c0d9d8630bf7bb8d2f4a9f1c54fe75f3e9af03f2cf90533d3014",
+              "mowa.fact.doc:invoice": "src=intake-feed;v=1"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-b",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-b",
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "state": "APPROVED",
+              "variables": {},
+              "version": 1,
+              "createdAt": 1500,
+              "updatedAt": 4000,
+              "stateEnteredAt": 4000,
+              "lastResultHash": "a95603ae53bb513de8c2c10e369f9f6908701e082991e9b247b77f50cde0ff9c"
+            },
+            "expectedSessionVersion": 0,
+            "audit": {
+              "transitionId": "tr_48bf17802c9578d12114514a9fb5e4e9",
+              "sessionId": "corpus-b",
+              "caseId": "corpus-b",
+              "fromVersion": 0,
+              "eventId": "corpus-b-e1",
+              "eventType": "SUBMIT_DOCS",
+              "resolvedKey": "SUBMIT_DOCS",
+              "fromState": "INTAKE",
+              "toState": "APPROVED",
+              "guardFailed": false,
+              "workflowId": "CORPUS_APPROVAL",
+              "workflowVersion": "1.0.0",
+              "flowHash": "f435dc65cc6b93fe1ebc8f6dc9a6044230bb9f7207f699c7f2cabd6405bca6e0",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "c8639d2005492611911260664c29f80c45cd0e578b28a050aecf687e4ead0abb",
+              "contextRefs": {
+                "mowa.fact.doc:invoice": "src=intake-feed;v=1",
+                "mowa.facts": "file:a25ea8adfaf6c0d9d8630bf7bb8d2f4a9f1c54fe75f3e9af03f2cf90533d3014",
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+                "mowa.trigger": "timer:submit-check"
+              },
+              "factsHash": "a25ea8adfaf6c0d9d8630bf7bb8d2f4a9f1c54fe75f3e9af03f2cf90533d3014",
+              "actor": {
+                "type": "SYSTEM",
+                "id": "timer:submit-check"
+              },
+              "timestamp": 4000,
+              "prevResultHash": "cc77f251d1d343d1caab08fa418414c2eeae5e3edbdbb52d666e681e7b492e0f",
+              "resultHash": "a95603ae53bb513de8c2c10e369f9f6908701e082991e9b247b77f50cde0ff9c"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "6e3b67047185bae44810dc90222c4e6f95b2e86e606e5aa14de55d951ffbfff3",
+            "outbox": [
+              {
+                "id": "cb8640960bc33675068af34fc76bbd06",
+                "kind": "EMIT_APPROVED",
+                "payload": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "sessionId": "corpus-c",
+      "steps": [
+        {
+          "call": "start",
+          "event": {
+            "id": "corpus-c-e0",
+            "type": "CASE_STARTED",
+            "source": "corpus",
+            "caseId": "corpus-c",
+            "timestamp": 1000,
+            "idempotencyKey": "corpus-c-k0",
+            "actor": {
+              "type": "SYSTEM",
+              "id": "system:intake-feed"
+            },
+            "payload": {}
+          },
+          "ctx": {
+            "asOf": 1000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.trigger": "system:intake-feed"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-c",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-c",
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "state": "OPEN",
+              "variables": {},
+              "version": 0,
+              "createdAt": 1000,
+              "updatedAt": 1000,
+              "stateEnteredAt": 1000,
+              "lastResultHash": "145b575f35404998139b1379977e8021dd31f26bdb17c23280bb3ed037a514f1"
+            },
+            "expectedSessionVersion": null,
+            "audit": {
+              "transitionId": "tr_8ffe51406fd9af0f6a3f4de58df04a07",
+              "sessionId": "corpus-c",
+              "caseId": "corpus-c",
+              "fromVersion": null,
+              "eventId": "corpus-c-e0",
+              "eventType": "CASE_STARTED",
+              "resolvedKey": null,
+              "fromState": null,
+              "toState": "OPEN",
+              "guardFailed": false,
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "767f724a6008c43926793c63f41bb60b0566f81e2ae4fa488b9901f23f75b3cb",
+              "contextRefs": {
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+                "mowa.trigger": "system:intake-feed"
+              },
+              "factsHash": "69a5a5c3d4a916b9ca4a56f468daac9848ecb661cf2496a3d422ab79cac086da",
+              "actor": {
+                "type": "SYSTEM",
+                "id": "system:intake-feed"
+              },
+              "timestamp": 1000,
+              "prevResultHash": null,
+              "resultHash": "145b575f35404998139b1379977e8021dd31f26bdb17c23280bb3ed037a514f1"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "ff5710422757b9c9cca7c7e45e98a2e397874e8268370fbe9908124c6d9dc282",
+            "outbox": []
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "id": "corpus-c-e1",
+            "type": "REMIND",
+            "source": "corpus",
+            "caseId": "corpus-c",
+            "timestamp": 3000,
+            "idempotencyKey": "corpus-c-k1",
+            "actor": {
+              "type": "SYSTEM",
+              "id": "timer:remind"
+            },
+            "payload": {}
+          },
+          "facts": {
+            "facts": {}
+          },
+          "ctx": {
+            "asOf": 3000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.trigger": "timer:remind"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-c",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-c",
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "state": "OPEN",
+              "variables": {},
+              "version": 1,
+              "createdAt": 1000,
+              "updatedAt": 3000,
+              "stateEnteredAt": 1000,
+              "lastResultHash": "bc19ab6feba3f09a6c48f0dcdce0b2cf8a45a06f32102e8a1a5349f2a82e0a66"
+            },
+            "expectedSessionVersion": 0,
+            "audit": {
+              "transitionId": "tr_c81f9259368c6fa53f51676da7eab41b",
+              "sessionId": "corpus-c",
+              "caseId": "corpus-c",
+              "fromVersion": 0,
+              "eventId": "corpus-c-e1",
+              "eventType": "REMIND",
+              "resolvedKey": "REMIND",
+              "fromState": "OPEN",
+              "toState": "OPEN",
+              "guardFailed": false,
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "a06c60f2ade894ab4c9b9d45daa36e09dd48a17ac847fce40320667731a7fe84",
+              "contextRefs": {
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+                "mowa.trigger": "timer:remind"
+              },
+              "factsHash": "69a5a5c3d4a916b9ca4a56f468daac9848ecb661cf2496a3d422ab79cac086da",
+              "actor": {
+                "type": "SYSTEM",
+                "id": "timer:remind"
+              },
+              "timestamp": 3000,
+              "prevResultHash": "145b575f35404998139b1379977e8021dd31f26bdb17c23280bb3ed037a514f1",
+              "resultHash": "bc19ab6feba3f09a6c48f0dcdce0b2cf8a45a06f32102e8a1a5349f2a82e0a66"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "d436bd19c1ac3cc288274831e782e73c517ca0184c1e36f8c5f5936c81ebb0a0",
+            "outbox": []
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "id": "corpus-c-e2",
+            "type": "EXPIRE",
+            "source": "corpus",
+            "caseId": "corpus-c",
+            "timestamp": 5000,
+            "idempotencyKey": "corpus-c-k2",
+            "actor": {
+              "type": "SYSTEM",
+              "id": "timer:expire"
+            },
+            "payload": {}
+          },
+          "facts": {
+            "facts": {
+              "case:due_at": 6000,
+              "order:quantity": 400
+            }
+          },
+          "ctx": {
+            "asOf": 5000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.trigger": "timer:expire",
+              "mowa.facts": "file:7dea13534dffdd6841e80ed47f9cb70b3b4cad25963d99c9cef71ea424863720"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-c",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-c",
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "state": "OPEN",
+              "variables": {},
+              "version": 2,
+              "createdAt": 1000,
+              "updatedAt": 5000,
+              "stateEnteredAt": 1000,
+              "lastResultHash": "9bb0382d986ad5aa380ce6e470b50f8229822bd9b075bbf0e42c440fe792b973"
+            },
+            "expectedSessionVersion": 1,
+            "audit": {
+              "transitionId": "tr_dfc14882b3bde03c2fb2d24ac7275a35",
+              "sessionId": "corpus-c",
+              "caseId": "corpus-c",
+              "fromVersion": 1,
+              "eventId": "corpus-c-e2",
+              "eventType": "EXPIRE",
+              "resolvedKey": "EXPIRE",
+              "fromState": "OPEN",
+              "toState": "OPEN",
+              "guardFailed": true,
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "5b8812b0f0fbc5e6b68eb3f7eeb52614950046c6420c4ab27e5920f4d834ca61",
+              "contextRefs": {
+                "mowa.facts": "file:7dea13534dffdd6841e80ed47f9cb70b3b4cad25963d99c9cef71ea424863720",
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+                "mowa.trigger": "timer:expire"
+              },
+              "factsHash": "7dea13534dffdd6841e80ed47f9cb70b3b4cad25963d99c9cef71ea424863720",
+              "actor": {
+                "type": "SYSTEM",
+                "id": "timer:expire"
+              },
+              "timestamp": 5000,
+              "prevResultHash": "bc19ab6feba3f09a6c48f0dcdce0b2cf8a45a06f32102e8a1a5349f2a82e0a66",
+              "resultHash": "9bb0382d986ad5aa380ce6e470b50f8229822bd9b075bbf0e42c440fe792b973"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "f2fcc41326319d46ea9aaae13b4ec2621b37cc59e77450dd59ce37c117a94215",
+            "outbox": []
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "id": "corpus-c-e3",
+            "type": "CHECK",
+            "source": "corpus",
+            "caseId": "corpus-c",
+            "timestamp": 9000,
+            "idempotencyKey": "corpus-c-k3",
+            "actor": {
+              "type": "SYSTEM",
+              "id": "auto:check"
+            },
+            "payload": {}
+          },
+          "facts": {
+            "facts": {
+              "case:due_at": 6000,
+              "order:quantity": 400
+            }
+          },
+          "ctx": {
+            "asOf": 9000,
+            "contextRefs": {
+              "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+              "mowa.trigger": "auto:check",
+              "mowa.facts": "file:7dea13534dffdd6841e80ed47f9cb70b3b4cad25963d99c9cef71ea424863720"
+            }
+          },
+          "commit": {
+            "newSession": {
+              "id": "corpus-c",
+              "format": "mowa.record/1-draft.2",
+              "caseId": "corpus-c",
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "state": "READY",
+              "variables": {},
+              "version": 3,
+              "createdAt": 1000,
+              "updatedAt": 9000,
+              "stateEnteredAt": 9000,
+              "lastResultHash": "963ac1056743f4fa480827950076fcd52bee10454f0a79ef8046d07245b13697"
+            },
+            "expectedSessionVersion": 2,
+            "audit": {
+              "transitionId": "tr_1d0a04cddfe8223b87d3e55c846a78bb",
+              "sessionId": "corpus-c",
+              "caseId": "corpus-c",
+              "fromVersion": 2,
+              "eventId": "corpus-c-e3",
+              "eventType": "CHECK",
+              "resolvedKey": "CHECK",
+              "fromState": "OPEN",
+              "toState": "READY",
+              "guardFailed": false,
+              "workflowId": "CORPUS_TIMED",
+              "workflowVersion": "1.0.0",
+              "flowHash": "97e1c6379695cda0c034d89e90f13ba138917844897f356487ea3c28be8556fd",
+              "format": "mowa.record/1-draft.2",
+              "decisionHash": "7cd52c97a8d4a0898b891bb08c5d44ca91117723d149593d983bb4fc14d4e0c3",
+              "contextRefs": {
+                "mowa.facts": "file:7dea13534dffdd6841e80ed47f9cb70b3b4cad25963d99c9cef71ea424863720",
+                "mowa.policy": "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6",
+                "mowa.trigger": "auto:check"
+              },
+              "factsHash": "7dea13534dffdd6841e80ed47f9cb70b3b4cad25963d99c9cef71ea424863720",
+              "actor": {
+                "type": "SYSTEM",
+                "id": "auto:check"
+              },
+              "timestamp": 9000,
+              "prevResultHash": "9bb0382d986ad5aa380ce6e470b50f8229822bd9b075bbf0e42c440fe792b973",
+              "resultHash": "963ac1056743f4fa480827950076fcd52bee10454f0a79ef8046d07245b13697"
+            },
+            "kernelVersion": "0.14.0",
+            "dedupKey": "165e4108cdf290241259b760415c92409130e451fa2fb39f551671cb9f54c272",
+            "outbox": [
+              {
+                "id": "261f4eae6246e5517ecd036b735d0eb3",
+                "kind": "EMIT_READY",
+                "payload": null
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "contextData": {
+    "3cef73e844cd389f6147313d13d93790005dcc3b70d6d9cca4a47b6496f872f6": {
+      "name": "corpus-policy",
+      "systems": [
+        "intake-feed"
+      ],
+      "timers": {
+        "submit-check": {
+          "state": "INTAKE"
+        },
+        "remind": {
+          "state": "OPEN"
+        },
+        "expire": {
+          "state": "OPEN"
+        }
+      },
+      "auto": {
+        "check": {
+          "state": "OPEN"
+        }
+      }
+    }
+  },
+  "effectStatuses": [
+    {
+      "sessionId": "corpus-a",
+      "effectId": "1035f1ec117b59ba05a5970124e9ae39",
+      "transitionId": "tr_f160442150fd3b2d6bad17203e39dc8c",
+      "status": "PENDING"
+    },
+    {
+      "sessionId": "corpus-a",
+      "effectId": "59e5959f784d39e49488273faac10841",
+      "transitionId": "tr_3d11079d601126352ff9ad65c756bf2c",
+      "status": "PENDING"
+    },
+    {
+      "sessionId": "corpus-a",
+      "effectId": "dd6a45eb9d11fc59a18413520edc6134",
+      "transitionId": "tr_dcf521a27b3fbf0aa30f321e8f878127",
+      "status": "PENDING"
+    },
+    {
+      "sessionId": "corpus-b",
+      "effectId": "b3b4b469a20bc03504b7307dcc4aa365",
+      "transitionId": "tr_92d09a1fb1f8c40a11b652c6136e952f",
+      "status": "PENDING"
+    },
+    {
+      "sessionId": "corpus-b",
+      "effectId": "cb8640960bc33675068af34fc76bbd06",
+      "transitionId": "tr_48bf17802c9578d12114514a9fb5e4e9",
+      "status": "PENDING"
+    },
+    {
+      "sessionId": "corpus-c",
+      "effectId": "261f4eae6246e5517ecd036b735d0eb3",
+      "transitionId": "tr_1d0a04cddfe8223b87d3e55c846a78bb",
+      "status": "PENDING"
+    }
+  ]
+}

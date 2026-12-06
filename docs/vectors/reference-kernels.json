@@ -7,6 +7,13 @@
       "package": "@mowaos/kernel",
       "wasmSha256": "7df49226b49c704e8095b3bce4a805a8ecc338c77b61332755c0aa25dc2ba5e1",
       "vectors": "docs/vectors/draft.1"
+    },
+    {
+      "format": "mowa.record/1-draft.2",
+      "release": "0.14.0",
+      "package": "@mowaos/kernel",
+      "wasmSha256": "7a7543e1edb88e298e189ca423f8507f39c5d0b6b277438ab3ad2aa4d7bc1f47",
+      "vectors": "docs/vectors"
     }
   ]
 }
