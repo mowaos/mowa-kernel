@@ -29,7 +29,7 @@ import { checkPerson, printable, resolveLauncherUid, serveIsolationProblems, UNA
 import { createPersonKey, MIN_PASSPHRASE, parsePersonKeyFile, trustLine, unlockPersonKey, type PersonSigner } from "./person-key.js";
 import { EXAMPLE_FLOW, runTry } from "./try.js";
 
-const VERSION = "0.13.0";
+const VERSION = "0.13.1";
 /** With MOWA_MCP_UNATTENDED=1, the passphrase of the person key (scripts only). */
 const PASSPHRASE_ENV = "MOWA_PERSON_KEY_PASSPHRASE";
 const USAGE = `mowa-mcp ${VERSION}: an MCP server that puts the MO·WA OS kernel in front of an AI agent.

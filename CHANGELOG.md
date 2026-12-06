@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.13.1 (unreleased)
+## 0.13.1
 
 A patch within record format `mowa.record/1-draft.1`: no hash and no decision changes,
 and bundles recorded by 0.13.0 verify unchanged.
