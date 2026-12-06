@@ -18,14 +18,15 @@ Since 0.13 no hash depends on the kernel version. Sessions and audit records car
 
 - **A release that keeps the format** changes no hash. The spec vectors in `docs/vectors/` stay as they are, and `npm test` checks that the built kernel reproduces every hash in them. Within a format a release may only narrow what it accepts: an input that used to commit may now return an error, never a different commit (hashing-spec.md, section 9.2).
 - **A release that changes any decision, hash or formula** introduces a new format. That is a contract change: see [hashing-spec.md](hashing-spec.md) and CONTRIBUTING. The vectors get a new set for the new format, and the old set stays.
-- **The first release of a format** is its reference kernel. Verifiers replay every step of that format with it, and its `SHA256SUMS` entry is what they check the reference build against.
+- **The first release of a format** is its reference kernel. Verifiers replay every step of that format with it, and its `SHA256SUMS` entry is what they check the reference build against. After publishing it, pin it in `docs/vectors/reference-kernels.json` (format, release, WASM SHA-256).
+- **Every release** adds its bundle to the recorded corpus once it is published: `node packages/verify/tests/corpus-scenario.mjs <kernel> docs/vectors/corpus/<version>.json`, where `<kernel>` holds the published `@mowaos/kernel` WASM and Node glue as `mowa_wasm.js` (as `scripts/reference-kernels.mjs` prepares a reference kernel). CI then replays it under the format's reference kernel on every later commit.
 
 Bundles recorded by 0.12.0 or earlier carry no format, and verify only with the release that recorded them: `npx @mowaos/verify@<that version> bundle.json`.
 
 ## Steps
 
 1. **Versions.** Set the new version in `Cargo.toml`, the workspace crate pins, the root `package.json`, every `packages/*/package.json`, and their `@mowaos/*` dependencies. If the release introduces a new record format, add its vectors (above); otherwise the vectors don't change. Add a CHANGELOG entry.
-2. **Checks.** Run `npm test`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo fmt --all -- --check` and `bash scripts/check-public.sh`. Push, and wait for CI to pass on that commit.
+2. **Checks.** Run `npm run test:reference`, then `MOWA_REQUIRE_REFERENCE=1 npm test`, `npm run test:version-independence`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo fmt --all -- --check` and `bash scripts/check-public.sh`. Push, and wait for CI to pass on that commit.
 3. **Tag.** Create a signed, annotated tag `vX.Y.Z` on that commit and push it. The Release workflow re-runs the gate, which checks the tag against the version. It then runs the full test suite and publishes the GitHub Release. Nothing is packaged by hand.
 4. **crates.io.** Publish in dependency order:
    1. `mowa-canon`

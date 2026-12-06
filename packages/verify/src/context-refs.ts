@@ -130,6 +130,8 @@ export interface ReferenceOptions {
   systems?: SystemKey[];
   /** Fail unless every fact whose source has a key in `systems` carries a valid signature. */
   requireFactSignatures?: boolean;
+  /** Fail, instead of flag, a SYSTEM step without `mowa.policy` or `mowa.trigger` (since 0.13.1). */
+  requireReferences?: boolean;
 }
 
 export interface ReferenceProblem {
@@ -156,11 +158,16 @@ export interface FactResult {
 export type ReferenceVerdict = "OK" | "FLAGGED" | "FAIL";
 
 export interface ReferenceReport {
-  /** FAIL: a reserved name is malformed, a fact signature fails, or a requirement is not met. FLAGGED: a SYSTEM step lacks mowa.policy or mowa.trigger. */
+  /**
+   * FAIL: a reserved name is malformed, a fact signature fails, or a requirement is not
+   * met. FLAGGED: a SYSTEM step lacks mowa.policy or mowa.trigger (FAIL under
+   * `requireReferences`).
+   */
   verdict: ReferenceVerdict;
   ok: boolean;
   reason?: string;
   requireFactSignatures: boolean;
+  requireReferences: boolean;
   problems: ReferenceProblem[];
   /** SYSTEM steps without `mowa.policy` or `mowa.trigger` (context-refs.md, section 6). */
   flagged: { sessionId: string; version: number | null; missing: string[] }[];
@@ -177,6 +184,7 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 export async function evaluateReferences(bundle: Record<string, unknown>, options: ReferenceOptions = {}): Promise<ReferenceReport> {
   const systems = options.systems ?? [];
   const required = options.requireFactSignatures ?? false;
+  const requireReferences = options.requireReferences ?? false;
   const contextData = isObject(bundle.contextData) ? bundle.contextData : {};
   const problems: ReferenceProblem[] = [];
   const flagged: ReferenceReport["flagged"] = [];
@@ -265,18 +273,20 @@ export async function evaluateReferences(bundle: Record<string, unknown>, option
     .map(([trigger, steps]) => ({ trigger, steps }))
     .sort((a, b) => b.steps - a.steps || (a.trigger < b.trigger ? -1 : 1));
   const policyList = [...policies.entries()].map(([hash, p]) => ({ hash, ...p }));
-  const base = { requireFactSignatures: required, problems, flagged, systemSteps, policies: policyList, facts };
-  if (problems.length > 0) {
+  const base = { requireFactSignatures: required, requireReferences, problems, flagged, systemSteps, policies: policyList, facts };
+  const missing = `${flagged.length} SYSTEM step(s) without mowa.policy or mowa.trigger`;
+  if (problems.length > 0 || (requireReferences && flagged.length > 0)) {
     const n = (r: ReferenceProblem["result"]) => problems.filter((p) => p.result === r).length;
     const parts = [
       n("MALFORMED") ? `${n("MALFORMED")} malformed` : "",
       n("SIGNATURE_INVALID") ? `${n("SIGNATURE_INVALID")} fact signature(s) that do not verify` : "",
       n("UNSIGNED") ? `${n("UNSIGNED")} fact(s) unsigned where signatures are required` : "",
+      requireReferences && flagged.length > 0 ? `${missing}, where they are required` : "",
     ].filter(Boolean);
     return { verdict: "FAIL", ok: false, reason: `reserved context references: ${parts.join(", ")}.`, ...base };
   }
   if (flagged.length > 0) {
-    return { verdict: "FLAGGED", ok: true, reason: `${flagged.length} SYSTEM step(s) without mowa.policy or mowa.trigger: what took them is as the host recorded it.`, ...base };
+    return { verdict: "FLAGGED", ok: true, reason: `${missing}: what took them is as the host recorded it.`, ...base };
   }
   return { verdict: "OK", ok: true, ...base };
 }

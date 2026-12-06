@@ -1,0 +1,11 @@
+{
+  "description": "The reference kernel of each record format: its first release. Within a format every later release must decide exactly as the reference does, or refuse (hashing-spec.md, section 9.2). CI replays the vectors and the recorded corpus under each reference kernel. The WASM is the one published in @mowaos/kernel at that version, and in the GitHub release's SHA256SUMS.",
+  "formats": [
+    {
+      "format": "mowa.record/1-draft.1",
+      "release": "0.13.0",
+      "package": "@mowaos/kernel",
+      "wasmSha256": "7df49226b49c704e8095b3bce4a805a8ecc338c77b61332755c0aa25dc2ba5e1"
+    }
+  ]
+}

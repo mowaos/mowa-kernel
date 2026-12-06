@@ -256,6 +256,24 @@ it, whose SHA-256 is published in that release's `SHA256SUMS`. Verifiers replay 
 step of a format with its reference kernel. Because later releases only narrow, every
 commit any release of the format made replays identically on the reference kernel.
 
+This repository checks the rule on every commit (since 0.13.1):
+
+- **Version independence.** `scripts/check-version-independence.sh` builds the same
+  source under another package version and runs the vector tests, which compare every
+  commit apart from `kernelVersion`. No hash may depend on the version number.
+- **Reference replay.** `docs/vectors/reference-kernels.json` pins each format's
+  reference kernel: its release and the SHA-256 of its WASM, as published in
+  `@mowaos/kernel` and the release's `SHA256SUMS`. `scripts/reference-kernels.mjs
+  --replay` fetches it, checks the hash, and runs the spec and conformance vectors on it.
+- **Recorded corpus.** `docs/vectors/corpus/` holds a bundle recorded by each release of
+  a format, from one fixed scenario. Every bundle must verify both with the current
+  build and under the format's reference kernel, and the current build must record the
+  scenario exactly as the reference kernel does, apart from `kernelVersion`.
+
+A vector added by a later release that refuses an input the reference kernel commits
+is a narrowing; such a vector does not replay on the reference kernel, and is marked
+with the release that introduced it.
+
 ### 9.3 One kernel per format
 
 A kernel writes exactly one format. `start` records it in the new session, and

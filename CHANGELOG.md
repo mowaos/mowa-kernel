@@ -4,7 +4,34 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.13.0 (2026-12-06)
+## 0.13.1 (unreleased)
+
+A patch within record format `mowa.record/1-draft.1`: no hash and no decision changes,
+and bundles recorded by 0.13.0 verify unchanged.
+
+**The patch rule is now checked on every commit** (hashing-spec.md, section 9.2):
+
+- **Version independence:** `scripts/check-version-independence.sh` (`npm run
+  test:version-independence`) builds the same source under another package version and
+  checks that every vector still holds, so no hash depends on the version number.
+- **Reference replay:** `docs/vectors/reference-kernels.json` pins each format's
+  reference kernel. For draft.1 that is 0.13.0, WASM SHA-256
+  `7df49226b49c704e8095b3bce4a805a8ecc338c77b61332755c0aa25dc2ba5e1`.
+  `scripts/reference-kernels.mjs --replay` (`npm run test:reference`) fetches it from
+  npm, checks the hash, and runs the spec and conformance vectors on it.
+- **Recorded corpus:** `docs/vectors/corpus/` holds a bundle recorded by each release.
+  Each must verify with the current build and under the reference kernel, and the current
+  build must record the same scenario exactly as the reference kernel does, apart from
+  `kernelVersion`.
+
+**Requiring the references of SYSTEM steps** (context-refs.md, sections 6 and 8):
+
+- `@mowaos/host-browser`: the option `requireSystemReferences` refuses a `SYSTEM` step
+  without `mowa.policy` or `mowa.trigger` (`ValidationError`) before the kernel runs. Off
+  by default; planned to be on by default in 0.14. Conformance test 23.
+- `@mowaos/verify`: `--require-references` (`requireReferences` in the API) fails such a
+  step instead of flagging it.
+
 
 **A release no longer changes evidence.** Up to 0.12.0 the audit record held
 `kernelVersion`, so every release, patches included, changed every `resultHash`, and a

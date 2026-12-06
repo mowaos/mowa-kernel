@@ -16,6 +16,8 @@
     "test:host": "npm --prefix packages/host-browser test",
     "build:host": "npm --prefix packages/host-browser run build",
     "test:verify": "npm --prefix packages/verify test",
+    "test:reference": "node scripts/reference-kernels.mjs --replay",
+    "test:version-independence": "bash scripts/check-version-independence.sh",
     "build:verify": "npm --prefix packages/verify run build",
     "test:kernel": "npm --prefix packages/kernel test",
     "build:kernel": "npm --prefix packages/kernel run build",

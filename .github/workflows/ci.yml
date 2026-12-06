@@ -54,6 +54,10 @@ jobs:
       - run: cargo test --workspace --locked
       # mowa-anchor's signature checks sit behind its ed25519 feature (off by default).
       - run: cargo test -p mowa-anchor --features ed25519 --locked
+      # A release that keeps the record format changes no hash (hashing-spec.md, 9.2):
+      # the same source, built as another version, still reproduces every vector.
+      - name: Version independence
+        run: bash scripts/check-version-independence.sh
 
   deny:
     name: Dependency licences and advisories
@@ -80,7 +84,15 @@ jobs:
           rustup toolchain install stable --profile minimal
           cargo +stable install wasm-bindgen-cli --version "$v" --locked
       - run: npm install --global typescript@5.7.3
+      # Each record format's reference kernel (its first release), from npm, checked
+      # against the SHA-256 pinned in docs/vectors/reference-kernels.json. The vectors
+      # must replay on it (hashing-spec.md, 9.2).
+      - name: Reference kernels replay the vectors
+        run: node scripts/reference-kernels.mjs --replay
       - run: npm test
+        env:
+          # The corpus test replays this build's records under the reference kernels.
+          MOWA_REQUIRE_REFERENCE: "1"
       - name: Playground in headless Chrome
         run: node scripts/playground.mjs --test
 

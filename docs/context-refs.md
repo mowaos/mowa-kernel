@@ -116,6 +116,11 @@ what caused it:
 `<rule>` names the rule in the host's policy (section 3), so a verifier can relate each
 `SYSTEM` step to the rule that took it.
 
+A host that keeps the reference host's checks (`@mowaos/host-browser`) can refuse a
+`SYSTEM` step that names no `mowa.policy` or `mowa.trigger` before the kernel runs, with
+the option `requireSystemReferences` (since 0.13.1). It is off by default in 0.13, and
+planned to be on by default in 0.14.
+
 **`mowa.auth`** records how the host authenticated the actor:
 
 - `token`: an API token;
@@ -137,7 +142,8 @@ For every step:
 
 1. Every `mowa.*` name is in section 1, and its value follows its grammar. If not:
    `MALFORMED`.
-2. A `SYSTEM` step carries `mowa.policy` and `mowa.trigger`. If not, it is flagged.
+2. A `SYSTEM` step carries `mowa.policy` and `mowa.trigger`. If not, it is flagged; under
+   `--require-references` (since 0.13.1) it fails.
 3. A `mowa.policy` whose document is in `contextData` hashes to the value, else
    `MALFORMED`. One without its document is listed as named but not supplied.
 4. Each `mowa.fact.<name>` names a fact the step was given. If it carries `sig`, and the

@@ -93,8 +93,10 @@ function formatReferences(report: VerifyReport, stdout: string[], stderr: string
   if (!r) return;
   const where = (x: { sessionId: string; version: number | null }) => `${x.sessionId} step ${x.version ?? "?"}`;
   if (r.verdict === "FAIL") {
-    stderr.push(`REFERENCES FAIL${r.requireFactSignatures ? " (fact signatures required)" : ""}: ${r.reason ?? ""}`);
+    const required = [r.requireFactSignatures ? "fact signatures" : "", r.requireReferences ? "references" : ""].filter(Boolean);
+    stderr.push(`REFERENCES FAIL${required.length ? ` (${required.join(" and ")} required)` : ""}: ${r.reason ?? ""}`);
     for (const p of r.problems) stderr.push(`  - ${where(p)} ${p.name}: ${p.result}: ${p.message}`);
+    if (r.requireReferences) for (const f of r.flagged) stderr.push(`  - ${where(f)}: no ${f.missing.join(" or ")}`);
   } else if (r.verdict === "FLAGGED") {
     stdout.push(`REFERENCES FLAGGED: ${r.reason ?? ""}`);
     for (const f of r.flagged) stdout.push(`  - ${where(f)}: no ${f.missing.join(" or ")}`);

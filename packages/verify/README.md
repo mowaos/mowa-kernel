@@ -73,9 +73,12 @@ npx @mowaos/verify bundle.json --systems systems.keys
 
 # Fail unless every fact from a source in --systems carries a valid signature
 npx @mowaos/verify bundle.json --systems systems.keys --require-fact-signatures
+
+# Fail, not flag, a SYSTEM step that names no policy or trigger (since 0.13.1)
+npx @mowaos/verify bundle.json --require-references
 ```
 
-A malformed reserved name, a policy document in `contextData` that does not hash to its name, or a fact signature that does not verify gives `REFERENCES FAIL`. A `SYSTEM` step without `mowa.policy` or `mowa.trigger` gives `REFERENCES FLAGGED`, which does not fail the bundle. The report lists `SYSTEM` steps by trigger and policies named but not supplied.
+A malformed reserved name, a policy document in `contextData` that does not hash to its name, or a fact signature that does not verify gives `REFERENCES FAIL`. A `SYSTEM` step without `mowa.policy` or `mowa.trigger` gives `REFERENCES FLAGGED`, which does not fail the bundle, unless `--require-references` is given (`requireReferences` in the API). The report lists `SYSTEM` steps by trigger and policies named but not supplied.
 
 ## CLI Usage
 

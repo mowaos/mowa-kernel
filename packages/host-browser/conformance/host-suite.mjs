@@ -1192,5 +1192,34 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
         await assert.rejects(startWith({ [k]: v }, n++), (e) => e instanceof ValidationError && e.path === `context.contextRefs.${k}`, k);
       }
     });
+
+    it("23. with requireSystemReferences, a SYSTEM step must name its policy and trigger; others need not", async () => {
+      const storage = await makeStorage();
+      const h = "b".repeat(64);
+      const event = (actor, n, type = "INITIALIZE") => ({ id: `R${n}`, type, source: "t", caseId: `C_SYS_${n}`, timestamp: 1, idempotencyKey: `sys-${n}`, actor, payload: {} });
+      const system = { type: "SYSTEM", id: "timer:docs" };
+      const operator = { type: "OPERATOR", id: "op" };
+
+      // Off by default: a SYSTEM step without them is accepted, as in 0.13.0.
+      const lenient = new MowaBrowserHost(kernel, { storage });
+      const { flowHash } = await lenient.installFlow(sampleFlow());
+      await lenient.startSession({ sessionId: "S_SYS_0", event: event(system, 0), flowHash, ctx: { asOf: 1, contextRefs: {} } });
+
+      const strict = new MowaBrowserHost(kernel, { storage, requireSystemReferences: true });
+      await strict.installFlow(sampleFlow());
+      const start = (n, actor, refs) => strict.startSession({ sessionId: `S_SYS_${n}`, event: event(actor, n), flowHash, ctx: { asOf: 1, contextRefs: refs } });
+      await assert.rejects(start(1, system, {}), (e) => e instanceof ValidationError && e.path === "context.contextRefs.mowa.policy");
+      await assert.rejects(start(2, system, { "mowa.policy": h }), (e) => e instanceof ValidationError && e.path === "context.contextRefs.mowa.trigger");
+      await assert.rejects(start(3, system, { "mowa.trigger": "timer:docs" }), (e) => e instanceof ValidationError && e.path === "context.contextRefs.mowa.policy");
+      assert.equal(await storage.getSession("S_SYS_1"), null, "nothing is written for a refused step");
+      await start(4, system, { "mowa.policy": h, "mowa.trigger": "timer:docs" });
+      await start(5, operator, {});
+
+      // The same holds on advance.
+      await assert.rejects(
+        strict.advanceSession({ sessionId: "S_SYS_5", event: event(system, 6, "SUBMIT_DOCS"), facts: { facts: {} }, ctx: { asOf: 2, contextRefs: { "mowa.policy": h } } }),
+        (e) => e instanceof ValidationError && e.path === "context.contextRefs.mowa.trigger"
+      );
+    });
   });
 }

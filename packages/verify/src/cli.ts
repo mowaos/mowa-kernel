@@ -32,6 +32,7 @@ function usage(): void {
       "  --systems <source>=<key>    Trust a fact source's key, for signed facts (mowa.fact.<name>); repeatable",
       "  --systems <file>            Trust the keys listed in a file, one <source>=<key> per line",
       "  --require-fact-signatures   Fail unless every fact from a source in --systems is signed by it",
+      "  --require-references        Fail, not flag, a SYSTEM step without mowa.policy or mowa.trigger",
       "  --wasm <path>               Path to a custom mowa_wasm.js module",
       "  --json                      Print machine-readable JSON verification report",
       "  -h, --help                  Show this help message",
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
   let requirePersonSignatures = false;
   const systemsSpecs: [string, string][] = [];
   let requireFactSignatures = false;
+  let requireReferences = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -125,6 +127,8 @@ async function main(): Promise<void> {
       systemsSpecs.push(...systemsEntries(value()));
     } else if (arg === "--require-fact-signatures") {
       requireFactSignatures = true;
+    } else if (arg === "--require-references") {
+      requireReferences = true;
     } else if (arg === "--require-anchor" || arg === "--require-anchor=any") {
       requireAnchor = "any";
     } else if (arg === "--require-anchor=final") {
@@ -210,6 +214,7 @@ async function main(): Promise<void> {
     requirePersonSignatures,
     systems,
     requireFactSignatures,
+    requireReferences,
   });
 
   if (jsonOut) {

@@ -190,6 +190,35 @@ describe("reserved references in bundles", async () => {
     assert.deepEqual(report.references.flagged, [{ sessionId: "S1", version: 1, missing: ["mowa.policy", "mowa.trigger"] }]);
   });
 
+  it("with requireReferences the same step fails; a step that names both still passes", async () => {
+    const report = await verifyBundle(await bundleWith(() => ({ "mowa.policy": POLICY_HASH })), { requireReferences: true });
+    assert.equal(report.ok, false);
+    assert.equal(report.integrityOk, true, "the record itself is intact");
+    assert.equal(report.references.verdict, "FAIL");
+    assert.match(report.references.reason, /1 SYSTEM step\(s\) without mowa.policy or mowa.trigger, where they are required/);
+    assert.deepEqual(report.references.flagged, [{ sessionId: "S1", version: 1, missing: ["mowa.trigger"] }]);
+    const named = await verifyBundle(await bundleWith(() => ({ "mowa.policy": POLICY_HASH, "mowa.trigger": "auto:docs-ready" })), { requireReferences: true });
+    assert.equal(named.references.verdict, "OK", JSON.stringify(named.references));
+  });
+
+  it("CLI: --require-references exits 1 on a SYSTEM step without them, 0 without the flag", async () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "mowa-refs-"));
+    try {
+      const file = resolve(dir, "bundle.json");
+      writeFileSync(file, JSON.stringify(await bundleWith(() => ({}))));
+      const run = (...args) => spawnSync(process.execPath, [cli, file, ...args], { encoding: "utf8" });
+      let r = run();
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /REFERENCES FLAGGED/);
+      r = run("--require-references");
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /REFERENCES FAIL \(references required\)/);
+      assert.match(r.stderr, /S1 step 1: no mowa\.policy or mowa\.trigger/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("a malformed reserved name in a stored record fails, and names a fact the step was not given", async () => {
     const bundle = await bundleWith(signedRefs);
     // Edit the stored inputs after the fact: integrity fails too, but the references report says why.
