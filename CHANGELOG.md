@@ -25,6 +25,14 @@ Every crate and package moves to 0.14.1, as all share one version; only
   Workaround for 0.14.0: write `"offsetMs": 0` explicitly. That flow hashes the same as
   one without it, so a flow changed this way keeps its `flowHash`.
 
+### Dependencies
+
+- **`serde_json` 1.0.157** (from 1.0.150) in `Cargo.lock`, for
+  [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649). The kernel
+  does not use serde_json's `RawValue` (the `raw_value` feature is off), so it was not
+  affected; the bump keeps the advisory check green. The WASM build therefore differs
+  from 0.14.0's, with the same behaviour and hashes.
+
 ### Tests
 
 - **New flow-validation vectors** (`docs/vectors/flow-validation.json`): an
