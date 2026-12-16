@@ -272,6 +272,9 @@ fn flow_validation_vectors() {
                 let equal = out["flowHash"] == base["flowHash"];
                 assert_eq!(Value::Bool(equal), *same, "{name}");
             }
+            if let Some(want) = c["expect"].get("flowHash") {
+                assert_eq!(&out["flowHash"], want, "{name}: flowHash");
+            }
         }
     }
 }

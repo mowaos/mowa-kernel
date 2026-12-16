@@ -182,6 +182,7 @@ for (const c of validation.cases) {
     if (out.status === "OK") {
       assert.equal(out.flowHash, H(flowContent(flow)), `${c.name}: flowHash formula`);
       if ("sameHashAsBase" in c.expect) assert.equal(out.flowHash === baseHash, c.expect.sameHashAsBase, c.name);
+      if ("flowHash" in c.expect) assert.equal(out.flowHash, c.expect.flowHash, `${c.name}: flowHash`);
     }
     assert.equal(valid(schema, flow), out.status !== "BAD_REQUEST", `${c.name}: schema must accept exactly what the kernel parses`);
   });

@@ -45,6 +45,30 @@ function sortedSet(xs: unknown): string[] {
   return [...new Set(xs.map(String))].sort(compareUtf8);
 }
 
+/**
+ * A guard with its hashed defaults applied (hashing-spec.md, section 4.1):
+ * `asof_compare` is hashed with `offsetMs` present, `0` when absent, at any depth
+ * inside `all_of`, `any_of` and `not`. Every other guard field is required.
+ */
+function guardContent(g: unknown): unknown {
+  if (g === null || g === undefined) return null;
+  if (typeof g !== "object" || Array.isArray(g)) return g;
+  const guard = g as Record<string, unknown>;
+  switch (guard.op) {
+    case "all_of":
+    case "any_of":
+      return Array.isArray(guard.guards)
+        ? { ...guard, guards: guard.guards.map(guardContent) }
+        : guard;
+    case "not":
+      return { ...guard, guard: guardContent(guard.guard) };
+    case "asof_compare":
+      return { ...guard, offsetMs: guard.offsetMs ?? 0 };
+    default:
+      return guard;
+  }
+}
+
 export function flowContent(f: Record<string, unknown>): Record<string, unknown> {
   const rawNodes = (f.nodes ?? {}) as Record<string, Record<string, unknown>>;
   const nodes: Record<string, unknown> = {};
@@ -59,7 +83,7 @@ export function flowContent(f: Record<string, unknown>): Record<string, unknown>
       transitions[key] = {
         to: t.to,
         allowedActors: sortedSet(t.allowedActors),
-        guard: t.guard ?? null,
+        guard: guardContent(t.guard),
         onGuardFail: t.onGuardFail ?? null,
       };
     }

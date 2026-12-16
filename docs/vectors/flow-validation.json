@@ -1243,7 +1243,212 @@
         "description": "offsetMs default"
       },
       "expect": {
-        "status": "OK"
+        "status": "OK",
+        "flowHash": "e11658cdac20476199b26fc3219ce23866ae0317749f1bb9019ed6161a55c03b"
+      }
+    },
+    {
+      "name": "asof_compare with offsetMs 0 written out hashes as the case without it",
+      "spec": "hashing-spec.md#41-flow-hash",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "guard": {
+                  "op": "asof_compare",
+                  "target": "order:quantity",
+                  "cmp": "ge",
+                  "offsetMs": 0
+                },
+                "onGuardFail": "held"
+              }
+            }
+          }
+        },
+        "description": "offsetMs default"
+      },
+      "expect": {
+        "status": "OK",
+        "flowHash": "e11658cdac20476199b26fc3219ce23866ae0317749f1bb9019ed6161a55c03b"
+      }
+    },
+    {
+      "name": "asof_compare without offsetMs inside all_of, any_of and not hashes as offsetMs 0",
+      "spec": "hashing-spec.md#41-flow-hash",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          },
+          "case:due_at": {
+            "type": "int",
+            "min": -9007199254740991,
+            "max": 9007199254740991
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "onGuardFail": "held",
+                "guard": {
+                  "op": "all_of",
+                  "guards": [
+                    {
+                      "op": "asof_compare",
+                      "target": "case:due_at",
+                      "cmp": "ge"
+                    },
+                    {
+                      "op": "any_of",
+                      "guards": [
+                        {
+                          "op": "not",
+                          "guard": {
+                            "op": "asof_compare",
+                            "target": "case:due_at",
+                            "cmp": "lt"
+                          }
+                        },
+                        {
+                          "op": "fact_compare",
+                          "target": "order:quantity",
+                          "cmp": "le",
+                          "value": 500
+                        },
+                        {
+                          "op": "not",
+                          "guard": {
+                            "op": "all_of",
+                            "guards": [
+                              {
+                                "op": "asof_compare",
+                                "target": "order:quantity",
+                                "cmp": "eq"
+                              },
+                              {
+                                "op": "state_age",
+                                "cmp": "le",
+                                "ms": 1
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "OK",
+        "flowHash": "bbe499c3483cec0fdc4125843a24621896c6e3adbaee35f574717a4e89cd6f6e"
+      }
+    },
+    {
+      "name": "nested asof_compare with offsetMs 0 written out hashes as the case without it",
+      "spec": "hashing-spec.md#41-flow-hash",
+      "patch": {
+        "declaredFacts": {
+          "order:quantity": {
+            "type": "int",
+            "min": 0,
+            "max": 1000
+          },
+          "case:due_at": {
+            "type": "int",
+            "min": -9007199254740991,
+            "max": 9007199254740991
+          }
+        },
+        "nodes": {
+          "submitted": {
+            "transitions": {
+              "check": {
+                "to": "ready",
+                "allowedActors": [
+                  "SYSTEM"
+                ],
+                "onGuardFail": "held",
+                "guard": {
+                  "op": "all_of",
+                  "guards": [
+                    {
+                      "op": "asof_compare",
+                      "target": "case:due_at",
+                      "cmp": "ge",
+                      "offsetMs": 0
+                    },
+                    {
+                      "op": "any_of",
+                      "guards": [
+                        {
+                          "op": "not",
+                          "guard": {
+                            "op": "asof_compare",
+                            "target": "case:due_at",
+                            "cmp": "lt",
+                            "offsetMs": 0
+                          }
+                        },
+                        {
+                          "op": "fact_compare",
+                          "target": "order:quantity",
+                          "cmp": "le",
+                          "value": 500
+                        },
+                        {
+                          "op": "not",
+                          "guard": {
+                            "op": "all_of",
+                            "guards": [
+                              {
+                                "op": "asof_compare",
+                                "target": "order:quantity",
+                                "cmp": "eq",
+                                "offsetMs": 0
+                              },
+                              {
+                                "op": "state_age",
+                                "cmp": "le",
+                                "ms": 1
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "status": "OK",
+        "flowHash": "bbe499c3483cec0fdc4125843a24621896c6e3adbaee35f574717a4e89cd6f6e"
       }
     },
     {

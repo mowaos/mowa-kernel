@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -14,7 +14,7 @@ import {
   OutboxDispatcher,
 } from "../../host-browser/dist/index.js";
 
-import { verifyBundle } from "../dist/index.js";
+import { flowHashOf, verifyBundle } from "../dist/index.js";
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -360,6 +360,83 @@ describe("@mowaos/verify", () => {
     const report = await verifyBundle(bundle);
     assert.equal(report.ok, false);
     assert.ok(report.errors.some((e) => e.scope === "session" && /more than once/.test(e.message)));
+  });
+});
+
+// asof_compare is hashed with offsetMs present, 0 when absent (hashing-spec.md,
+// section 4.1), at any depth. Before 0.14.1 the JS hasher copied guards as written.
+function asofFlow() {
+  const asof = (cmp) => ({ op: "asof_compare", target: "case:due_at", cmp });
+  return {
+    id: "ASOF_FLOW",
+    version: "1",
+    status: "ACTIVE",
+    startNode: "OPEN",
+    startActors: ["SYSTEM"],
+    effectiveFrom: 0,
+    declaredFacts: { "case:due_at": { type: "int", min: 0, max: 1000000 } },
+    nodes: {
+      OPEN: {
+        id: "OPEN",
+        type: "t",
+        tier: "T1",
+        transitions: {
+          CHECK: { to: "DUE", allowedActors: ["SYSTEM"], guard: asof("ge"), onGuardFail: "OPEN" },
+          RECHECK: {
+            to: "DUE",
+            allowedActors: ["SYSTEM"],
+            guard: { op: "all_of", guards: [{ op: "any_of", guards: [{ op: "not", guard: asof("lt") }] }] },
+          },
+        },
+      },
+      DUE: { id: "DUE", type: "t", tier: "T1", terminal: true },
+    },
+  };
+}
+
+describe("@mowaos/verify: asof_compare without offsetMs", () => {
+  it("18. the JS flowHash matches the kernel on every valid flow-validation vector", () => {
+    const v = JSON.parse(readFileSync(resolve(pkgRoot, "..", "..", "docs", "vectors", "flow-validation.json"), "utf8"));
+    const mergePatch = (t, p) => {
+      if (p === null || typeof p !== "object" || Array.isArray(p)) return clone(p);
+      const out = t !== null && typeof t === "object" && !Array.isArray(t) ? clone(t) : {};
+      for (const [k, x] of Object.entries(p)) {
+        if (x === null) delete out[k];
+        else out[k] = mergePatch(out[k], x);
+      }
+      return out;
+    };
+    let checked = 0;
+    for (const c of [{ name: "base", patch: {} }, ...v.cases]) {
+      const flow = mergePatch(v.flow, c.patch);
+      const out = JSON.parse(wasmPkg.loadFlowJson(JSON.stringify(flow)));
+      if (out.status !== "OK") continue;
+      assert.equal(flowHashOf(flow), out.flowHash, `${c.name}: JS flowHash`);
+      if (c.expect?.flowHash) assert.equal(out.flowHash, c.expect.flowHash, `${c.name}: vector flowHash`);
+      checked += 1;
+    }
+    assert.ok(checked > 10, `checked ${checked} valid flows`);
+  });
+
+  it("19. verifies a bundle whose asof_compare guards omit offsetMs, top-level and nested", async () => {
+    const storage = new MemoryStorage();
+    const host = new MowaBrowserHost(new WasmKernelBridge(wasmPkg), {
+      requireSystemReferences: false,
+      storage,
+      outboxDispatcher: new OutboxDispatcher(storage),
+    });
+    const { flowHash } = await host.installFlow(asofFlow());
+    const ev = (id, type, t) => ({
+      id, type, source: "test", caseId: "CASE_A", timestamp: t, idempotencyKey: id,
+      actor: { type: "SYSTEM", id: "sys" }, payload: {},
+    });
+    await host.startSession({ sessionId: "S_ASOF", event: ev("e0", "INIT", 1000), flowHash, ctx: { asOf: 1000 } });
+    await host.advanceSession({ sessionId: "S_ASOF", event: ev("e1", "CHECK", 1500), facts: { facts: { "case:due_at": 2000 } }, ctx: { asOf: 1500 } });
+    await host.advanceSession({ sessionId: "S_ASOF", event: ev("e2", "RECHECK", 2500), facts: { facts: { "case:due_at": 2000 } }, ctx: { asOf: 2500 } });
+    const bundle = await host.exportVerificationBundle(["S_ASOF"]);
+    assert.equal(bundle.sessions[0].steps.at(-1).commit.newSession.state, "DUE");
+    const report = await verifyBundle(bundle);
+    assert.equal(report.ok, true, JSON.stringify(report.errors));
   });
 });
 

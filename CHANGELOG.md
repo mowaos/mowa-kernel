@@ -4,6 +4,37 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.14.1 (unreleased)
+
+A patch within record format `mowa.record/1-draft.2`: no decision, hash or formula
+changes, and the kernel is unchanged. Bundles recorded by 0.14.0 verify unchanged.
+
+### Fixed
+
+- **`@mowaos/verify` now applies the `offsetMs` default.** The kernel hashes an
+  `asof_compare` guard with `offsetMs` present, `0` when absent
+  ([hashing-spec.md](docs/hashing-spec.md), section 4.1). The verifier's pure-JS hasher
+  copied guards as written. So, for any flow with an `asof_compare` that left out
+  `offsetMs`, at any depth inside `all_of`, `any_of` or `not`, the 0.14.0 verifier
+  reported a false FAIL: a `flowHash` mismatch on the flow and a `flowHash` and
+  `decisionHash` mismatch on every step. The kernel's hashes were right; the records
+  were never wrong. `flowContent`, `flowHashOf` and `expectedHashes` now apply the
+  default, and the playground's hash matrix, which uses them, shows matching hashes.
+  Workaround for 0.14.0: write `"offsetMs": 0` explicitly. That flow hashes the same as
+  one without it, so a flow changed this way keeps its `flowHash`.
+
+### Tests
+
+- **New flow-validation vectors** (`docs/vectors/flow-validation.json`): an
+  `asof_compare` without `offsetMs`, at top level and nested inside `all_of`, `any_of`
+  and `not`, each with its twin that writes `"offsetMs": 0`. Each pair carries the
+  same expected `flowHash`, which the Rust, WASM and JS conformance tests check.
+- **The verifier's hasher runs the vectors.** `@mowaos/verify`'s tests now check
+  `flowHashOf` against the kernel on every valid flow-validation vector, and verify a
+  bundle whose guards omit `offsetMs`. Before, only the test suite's own spec hasher
+  (`js-smoke/spec-lib.mjs`) ran the vectors, and it already applied the default, so CI
+  never ran the verifier's own hasher on them.
+
 ## 0.14.0 (2026-12-06)
 
 **Time-based decisions are replayed, not asserted.** A flow can now say "at most two
