@@ -4,10 +4,12 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.14.1 (unreleased)
+## 0.14.1
 
 A patch within record format `mowa.record/1-draft.2`: no decision, hash or formula
-changes, and the kernel is unchanged. Bundles recorded by 0.14.0 verify unchanged.
+changes, and the kernel code is unchanged. Bundles recorded by 0.14.0 verify unchanged.
+Every crate and package moves to 0.14.1, as all share one version; only
+`@mowaos/verify` changes.
 
 ### Fixed
 
