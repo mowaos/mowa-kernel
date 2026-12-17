@@ -6,6 +6,22 @@ the JSON contract or a hash formula, and the entry will say so.
 
 ## Unreleased
 
+### Added
+
+- **An Agent Skill for `@mowaos/mcp`** ([packages/mcp/skill/SKILL.md](packages/mcp/skill/SKILL.md)).
+  It tells an agent how to work through a flow:
+  - read the case, then propose with `expect`;
+  - hand over to a person and stop when a move or an effect waits for them;
+  - what to do about each refusal;
+  - what never to do: run people's commands, touch the server's files, pass facts, or
+    split a blocked action.
+
+  It ships in the npm package from the next release. It only gives advice; the server
+  enforces the rules either way. A new test (`packages/mcp/tests/skill.test.mjs`) checks
+  its tool names, refusal codes, commands, environment variables, options, default paths
+  and version against the source, so a release that changes any of them must update the
+  skill.
+
 ### Tests
 
 - **One independent hasher.** `js-smoke/spec-lib.mjs` no longer keeps its own copy of

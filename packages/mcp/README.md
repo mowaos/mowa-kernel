@@ -161,6 +161,15 @@ rather than the model's context; tool results link to it).
 Refusals come back as tool errors the model can act on (`UNAUTHORIZED`,
 `NO_TRANSITION`, `STALE`, `MISSING_REQUIRED_FACT`, …), each with the case as it is now.
 
+### A skill for the agent
+
+[`skill/SKILL.md`](skill/SKILL.md) is an Agent Skill that tells the agent how to work
+through the flow: read, propose with `expect`, hand over to a person, handle each
+refusal, and never work around the approval layer. It ships in this package, so copy
+it from `node_modules/@mowaos/mcp/skill/` into your agent's skills folder. It only
+gives advice; the server enforces the rules either way. A test keeps its tool names,
+refusal codes and commands in step with the server.
+
 ## The rules it enforces
 
 These are the host contract's rules for AI agents

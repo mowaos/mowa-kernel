@@ -24,6 +24,7 @@
     "dist",
     "conformance",
     "examples",
+    "skill",
     "README.md",
     "LICENSE",
     "NOTICE"
@@ -36,7 +37,7 @@
   "scripts": {
     "build": "tsc",
     "pretest": "npm run build",
-    "test": "node --test tests/mcp.test.mjs tests/host-conformance.test.mjs"
+    "test": "node --test tests/mcp.test.mjs tests/host-conformance.test.mjs tests/skill.test.mjs"
   },
   "repository": {
     "type": "git",
