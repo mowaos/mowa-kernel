@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { trustedKey, type TrustedKey } from "./anchor.js";
 import { systemKey, type SystemKey } from "./context-refs.js";
 import { refuseLoneComponents } from "./keys.js";
@@ -14,12 +15,14 @@ import {
   parseTrustFile,
   parseTrustSpec,
 } from "./options.js";
-import { verifyBundle } from "./verify.js";
+import { DiffInputError, diffBundles, formatDiffReport } from "./diff.js";
+import { loadWasmModule, verifyBundle } from "./verify.js";
 
 function usage(): void {
   console.error(
     [
       "Usage: mowa-verify <bundle.json | -> [options]",
+      "       mowa-verify diff --flow <candidate.flow.json> <bundle.json | folder | ->... [diff options]",
       "",
       "Options:",
       "  --trust <origin>=<key>      Trust an anchor issuer's key for one log; repeatable",
@@ -43,8 +46,101 @@ function usage(): void {
       "made, nor that it was not rewritten. Without --people, it does not show who acted.",
       "",
       "Exit codes: 0 verified, 1 verification failed, 2 bad input.",
+      "",
+      "diff (draft, docs/replay-diff.md): re-run the recorded cases under a candidate flow and",
+      "report which outcomes would differ. A folder means every .json file in it.",
+      "  --flow <file>               The candidate flow (required)",
+      "  --expect <file>             Expectations file: the differences you meant to make",
+      "  --no-verify                 Skip verifying the bundles first",
+      "  --wasm <path>, --json       As above",
+      "diff exit codes: 0 no unexpected differences, 1 unexpected differences, 2 bad input or a",
+      "bundle failed verification.",
     ].join("\n")
   );
+}
+
+function readJson(path: string): unknown {
+  let raw = "";
+  try {
+    raw = path === "-" ? readFileSync(0, "utf8") : readFileSync(path, "utf8");
+  } catch (err) {
+    bail(`Failed to read '${path}': ${err instanceof Error ? err.message : String(err)}`);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    bail(`Invalid JSON in '${path}': ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function bundlePaths(target: string): string[] {
+  if (target !== "-" && existsSync(target) && statSync(target).isDirectory()) {
+    return readdirSync(target)
+      .filter((f) => f.endsWith(".json"))
+      .sort()
+      .map((f) => join(target, f));
+  }
+  return [target];
+}
+
+async function diffMain(args: string[]): Promise<void> {
+  let flowPath: string | undefined;
+  let expectPath: string | undefined;
+  let wasmPath: string | undefined;
+  let jsonOut = false;
+  let verifyFirst = true;
+  const targets: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    const value = (): string => {
+      const next = args[i + 1];
+      if (next === undefined) bail(`Missing value for ${arg}.`);
+      i += 1;
+      return next;
+    };
+    if (arg === "-h" || arg === "--help") {
+      usage();
+      process.exit(0);
+    } else if (arg === "--flow") flowPath = value();
+    else if (arg === "--expect") expectPath = value();
+    else if (arg === "--wasm") wasmPath = value();
+    else if (arg === "--json") jsonOut = true;
+    else if (arg === "--no-verify") verifyFirst = false;
+    else if (arg.startsWith("-") && arg !== "-") bail(`Unknown diff option: ${arg}`);
+    else targets.push(arg);
+  }
+  if (!flowPath) bail("diff needs --flow <candidate.flow.json>.");
+  if (targets.length === 0) bail("diff needs at least one bundle, folder or - (stdin).");
+
+  const paths = targets.flatMap(bundlePaths);
+  if (paths.length === 0) bail("No .json bundles found.");
+  const bundles = paths.map(readJson);
+  const wasm = loadWasmModule(wasmPath);
+
+  if (verifyFirst) {
+    for (const [i, bundle] of bundles.entries()) {
+      const report = await verifyBundle(bundle, { wasm });
+      if (!report.ok) {
+        const { stdout, stderr } = formatReport(report);
+        for (const line of [...stdout, ...stderr]) console.error(line);
+        bail(`'${paths[i]}' failed verification, so it is no baseline. Fix it, or pass --no-verify.`);
+      }
+    }
+  }
+
+  let report;
+  try {
+    report = diffBundles(bundles, readJson(flowPath), wasm, {
+      expectations: expectPath === undefined ? undefined : readJson(expectPath),
+      baselineVerified: verifyFirst,
+    });
+  } catch (err) {
+    if (err instanceof DiffInputError) bail(err.message);
+    throw err;
+  }
+  if (jsonOut) console.log(JSON.stringify(report, null, 2));
+  else for (const line of formatDiffReport(report)) console.log(line);
+  process.exit(report.ok ? 0 : 1);
 }
 
 function bail(message: string): never {
@@ -86,6 +182,7 @@ function duration(value: string): number {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+  if (args[0] === "diff") return diffMain(args.slice(1));
   let target: string | null = null;
   let wasmPath: string | undefined;
   let jsonOut = false;

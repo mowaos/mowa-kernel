@@ -102,6 +102,21 @@ npx @mowaos/verify bundle.json --wasm ./path/to/mowa_wasm.js
 - `1` — Verification failed (reports exact `sessionId`, step `version`, and mismatch), an anchor, a person signature, a reserved reference or a fact signature failed, or a required anchor or signature is missing.
 - `2` — Invalid CLI arguments, unreadable file, or malformed bundle JSON.
 
+## Replay diff (draft, from the next release)
+
+`mowa-verify diff` re-runs the cases in your bundles under a changed flow and reports
+which outcomes would differ: a different target state, effect or refusal, by the first
+step where each case diverges. It verifies the bundles first, runs locally, and changes
+no hash. See [docs/replay-diff.md](../../docs/replay-diff.md).
+
+```bash
+mowa-verify diff --flow candidate.flow.json bundles/ --expect expected.json
+```
+
+Exit codes: `0` no unexpected differences, `1` unexpected differences, `2` bad input or
+a bundle that failed verification. It shows only changes to the flow. A record holds
+accepted steps only, so it can't show what a looser flow would have let through.
+
 ## Programmatic Usage
 
 ```ts

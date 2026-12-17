@@ -8,6 +8,25 @@ the JSON contract or a hash formula, and the entry will say so.
 
 ### Added
 
+- **Replay diff** (draft, [docs/replay-diff.md](docs/replay-diff.md)). It re-runs
+  recorded cases under a changed flow and reports which outcomes would differ.
+  - **`mowa-verify diff --flow <candidate> <bundles…>`:**
+    - verifies the bundles first;
+    - re-runs each case from `start` on the current kernel;
+    - compares outcomes (target state, `guardFailed`, terminal, effects), never hashes;
+    - stops each case at its first divergence;
+    - groups the results as `changed`, `refused`, `needs-facts` and `not-applicable`.
+
+    An expectations file marks the changes you meant to make. Exit codes: 0, 1 when
+    something unexpected changed, 2 for bad input.
+  - **`diffBundles` and `formatDiffReport`** for scripts, and for browsers, where the
+    kernel is passed in.
+  - The report (`mowa.diff-report/1-draft`) and the expectations file
+    (`mowa.diff-expectations/1-draft`) are draft formats.
+  - **What it can't show:** it covers flow changes only. A record holds accepted steps
+    only, so it can't show what a looser flow would have let through.
+  - No kernel, hash or format change.
+
 - **An Agent Skill for `@mowaos/mcp`** ([packages/mcp/skill/SKILL.md](packages/mcp/skill/SKILL.md)).
   It tells an agent how to work through a flow:
   - read the case, then propose with `expect`;

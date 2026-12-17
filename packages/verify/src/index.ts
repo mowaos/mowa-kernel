@@ -8,5 +8,6 @@ export * from "./keys.js";
 export * from "./context-refs.js";
 export * from "./format.js";
 export * from "./options.js";
+export * from "./diff.js";
 export { jsonEqual, verifyBundleWith } from "./verify-core.js";
 export { loadReferenceKernels, loadWasmModule, verifyBundle } from "./verify.js";

@@ -135,6 +135,7 @@ dead ends, undeclared facts and unknown targets are rejected.
 | [Hashing specification](docs/hashing-spec.md) | Canonical JSON, every hash and identifier, the audit chain, how to verify |
 | [Host contract](docs/host-contract.md) | What a host must do: the WASM interface, atomic commits, duplicates, effects, what to keep for verification |
 | [Anchoring](docs/anchoring.md) | Proving a bundle complete up to a point in time: leaves, the Merkle tree, signed checkpoints, how verifiers check them, and what an anchor does not prove |
+| [Replay diff](docs/replay-diff.md) (draft) | Re-running recorded cases under a changed flow: what is compared, the report, the expectations file, and what a diff can't show |
 | [Benchmarks](docs/benchmarks.md) | How fast a decision is in native Rust, Node and Chrome, how it was measured, and how to run it yourself |
 | [Conformance cases](docs/vectors) | Inputs and expected results for each rule, run in CI against the kernel and an independent JavaScript implementation of the hashing rules |
 
