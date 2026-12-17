@@ -1,6 +1,6 @@
 // Checks docs/hashing-spec.md against docs/vectors/*.json in two ways:
-//  1. Independent: recompute every hash from the spec's rules in plain JavaScript,
-//     with no kernel code, and compare with the recorded outputs.
+//  1. Independent: recompute every hash from the spec's rules with @mowaos/verify's
+//     spec hasher (no kernel code, through spec-lib.mjs) and compare with the outputs.
 //  2. Regression: run the built kernel on the recorded inputs. Within a record format
 //     every release must reproduce the whole commit, apart from kernelVersion.
 import { createRequire } from "node:module";

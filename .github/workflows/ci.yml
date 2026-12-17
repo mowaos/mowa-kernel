@@ -88,7 +88,7 @@ jobs:
       # against the SHA-256 pinned in docs/vectors/reference-kernels.json. The vectors
       # must replay on it (hashing-spec.md, 9.2).
       - name: Reference kernels replay the vectors
-        run: node scripts/reference-kernels.mjs --replay
+        run: npm run test:reference
       - run: npm test
         env:
           # The corpus test replays this build's records under the reference kernels.

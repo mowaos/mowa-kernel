@@ -1,6 +1,6 @@
 // Runs docs/vectors/kernel-conformance.json and docs/vectors/flow-validation.json
 // against the built kernel. For every successful step it also recomputes all hashes
-// with the independent implementation in spec-lib.mjs, and it checks that
+// with @mowaos/verify's spec hasher (through spec-lib.mjs), and it checks that
 // docs/schemas/flow.schema.json accepts exactly the flows the kernel can parse.
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";

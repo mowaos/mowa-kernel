@@ -5,8 +5,9 @@ enough that anyone can recompute them without using this code. It is the contrac
 behind the kernel's main claim: **given the same inputs, anyone gets the same
 result and the same hashes**.
 
-The rules here are checked in CI. [`js-smoke/spec-lib.mjs`](../js-smoke/spec-lib.mjs)
-implements them in plain JavaScript, with no kernel code, and recomputes every hash in
+The rules here are checked in CI. [`packages/verify/src/spec-hash.ts`](../packages/verify/src/spec-hash.ts),
+the hasher `@mowaos/verify` ships, implements them in plain TypeScript, with no kernel
+code. Through [`js-smoke/spec-lib.mjs`](../js-smoke/spec-lib.mjs) it recomputes every hash in
 [`docs/vectors/basic-approval.json`](vectors/basic-approval.json) and in every
 successful step of [`docs/vectors/kernel-conformance.json`](vectors/kernel-conformance.json).
 The flow format and the kernel's behaviour are specified in [flow-spec.md](flow-spec.md)

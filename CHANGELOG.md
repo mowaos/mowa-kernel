@@ -4,6 +4,18 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+### Tests
+
+- **One independent hasher.** `js-smoke/spec-lib.mjs` no longer keeps its own copy of
+  the hashing spec: it imports `@mowaos/verify`'s spec hasher
+  (`packages/verify/src/spec-hash.ts`), so the spec and conformance vectors test the
+  hasher the verifier ships. The two copies had drifted, which is how the 0.14.0
+  `offsetMs` bug passed CI. With that bug put back, three vectors now fail. `npm run
+  build:spec-hasher` compiles it; `test:wasm` and `test:reference` run it first. No code
+  that ships changes.
+
 ## 0.14.1 (2026-12-16)
 
 A patch within record format `mowa.record/1-draft.2`: no decision, hash or formula
