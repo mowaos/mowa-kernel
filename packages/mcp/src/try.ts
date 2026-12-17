@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { WasmKernelBridge, type FlowDefinition } from "@mowaos/host-browser";
 import type { MowaKernel } from "@mowaos/kernel";
-import { verifyBundle } from "@mowaos/verify";
+import { diffBundles, type DiffOutcome, verifyBundle } from "@mowaos/verify";
 
 import { AgentHost, type Committed, type Refusal } from "./agent-host.js";
 import { McpServer } from "./server.js";
@@ -23,7 +23,7 @@ export interface TryOptions {
   db: typeof DatabaseSync;
   kernel: MowaKernel;
   version: string;
-  /** Also rewind and branch the record (time travel). */
+  /** Also rewind and branch the record (time travel), and re-run it under changed rules. */
   full?: boolean;
   /** Pause between lines, for a screen recording. */
   slow?: boolean;
@@ -157,6 +157,27 @@ export async function runTry(options: TryOptions): Promise<number> {
     const whatIf = kernel.advance(before, blocked.event as never, flowDef, facts, blocked.ctx as never);
     check(whatIf.audit.decisionHash !== blocked.commit.audit.decisionHash, "a different fact gives a different decision");
     await say("audit", `branch: "what if the budget had passed?" → ${whatIf.audit.toState}, decision ${short(whatIf.audit.decisionHash)} (a different history)`);
+
+    // Replay diff (docs/replay-diff.md): the same recorded inputs, under a changed flow.
+    write(bold(`\nWhat if the rules changed? Re-run the record under an edited flow\n`));
+    const outcome = (o: DiffOutcome) => ("refusal" in o ? `refused ${o.refusal}` : o.toState);
+    const rule = async (label: string, edit: (f: any) => void, expect: string) => {
+      const candidate = structuredClone(flowDef) as any;
+      candidate.version = `${candidate.version}-what-if`;
+      edit(candidate);
+      const diff = diffBundles([bundle], candidate, options.kernel, { baselineVerified: true });
+      const g = diff.groups[0];
+      check(diff.totals.cases === 1 && g?.result === expect, `${label}: expected ${expect}, got ${JSON.stringify(diff.totals)}`);
+      const at = g.cases[0]!.version;
+      await say("audit", `${label}: step ${at} ${g.eventType} by ${steps[at]!.event.actor.type} → ${red(outcome(g.now))} (recorded: ${outcome(g.was)})${at < steps.length - 1 ? "; later steps not compared" : ""}`);
+    };
+    await rule("only a SUPERVISOR may approve", (f) => {
+      f.nodes.proposed.transitions.APPROVE_CALL.allowedActors = ["SUPERVISOR"];
+    }, "refused");
+    await rule("drop the budget check", (f) => {
+      f.nodes.waiting.transitions.PROPOSE_TOOL_CALL.guard = { op: "status_is", target: "policy:allowlist", status: "PASS" };
+    }, "changed");
+    await say("audit", dim("outcomes compared, never hashes: any flow edit changes every hash. A record holds accepted steps only."));
   }
 
   write(

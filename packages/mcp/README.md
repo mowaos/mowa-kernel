@@ -18,7 +18,9 @@ npx @mowaos/mcp try
 No setup, about a second (Node 22.13 or later). A scripted agent works on a case through
 MCP. The kernel blocks one move on a policy fact, refuses two the agent may not make, and
 a person approves the call. The record is then checked offline: PASS as written, FAIL at
-step 1 once one fact in a copy is edited. `--full` also replays and branches the record.
+step 1 once one fact in a copy is edited. `--full` also replays and branches the record,
+then re-runs it under two edited flows to show which recorded steps would have gone
+differently ([replay diff](../../docs/replay-diff.md)).
 Everything goes in a temporary folder.
 
 To put your own agent on the same flow, add this to your MCP client:

@@ -31,6 +31,10 @@ the JSON contract or a hash formula, and the entry will say so.
     The history is generated from a fixed seed and verified in the page. A what-if link
     (`#w=…`) carries the rule change, so it reproduces the same result in anyone's
     browser. The existing presets and replay links are unchanged.
+  - **`mowa-mcp try --full`** ends with a third act. It re-runs the recorded case under
+    two edited flows:
+    - only a SUPERVISOR may approve: step 4 would be refused;
+    - the budget check dropped: step 1 would go to `proposed` instead of `blocked`.
   - The report (`mowa.diff-report/1-draft`) and the expectations file
     (`mowa.diff-expectations/1-draft`) are draft formats.
   - **What it can't show:** it covers flow changes only. A record holds accepted steps

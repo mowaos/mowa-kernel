@@ -491,6 +491,8 @@ describe("first run: try, verify, serve --example", () => {
       "PASS: 5 steps replayed",
       "FAIL at step 1",
       "rewind to step 1 and replay it",
+      "only a SUPERVISOR may approve: step 4 APPROVE_CALL by HUMAN → refused UNAUTHORIZED (recorded: executed)\n",
+      "drop the budget check: step 1 PROPOSE_TOOL_CALL by AI → proposed (recorded: blocked); later steps not compared",
     ]) {
       assert.ok(r.stdout.includes(line), `missing: ${line}\n${r.stdout}`);
     }
