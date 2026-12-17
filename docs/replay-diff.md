@@ -212,6 +212,11 @@ const report = diffBundles(bundles, candidateFlow, await loadKernel(), { expecta
 `diffBundles` doesn't verify. Call `verifyBundle` on each bundle first, and pass
 `baselineVerified: true` only if all of them passed.
 
+`diffSession(session, bundle.flows, candidateFlow, kernel)` re-runs one session and
+returns every step side by side, each `same`, `diverged` or `not-comparable`. The
+[playground](https://mowaos.github.io/mowa-kernel/)'s "What if the rules changed?" panel
+uses both functions on a seeded history.
+
 ## 8. Performance
 
 A diff re-runs each step once. The record already holds the baseline, so the old flow

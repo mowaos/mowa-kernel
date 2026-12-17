@@ -27,7 +27,7 @@
     "link": "npm install --no-package-lock --offline --ignore-scripts --no-audit --no-fund",
     "test:mcp": "npm run link && npm --prefix packages/mcp test",
     "build:mcp": "npm --prefix packages/mcp run build",
-    "test:playground": "node --test playground/tests/presets.test.mjs playground/tests/link.test.mjs",
+    "test:playground": "node --test playground/tests/presets.test.mjs playground/tests/link.test.mjs playground/tests/whatif.test.mjs",
     "playground": "node scripts/playground.mjs",
     "demo:agent": "node examples/ai-agent-time-travel/demo.mjs --slow",
     "test:examples": "node examples/ai-agent-time-travel/demo.mjs > /dev/null",

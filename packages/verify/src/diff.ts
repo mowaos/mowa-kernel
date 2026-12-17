@@ -31,6 +31,26 @@ export interface DiffGroup {
   cases: DiffCaseRef[];
 }
 
+/** One recorded step next to the candidate's re-run (docs/replay-diff.md, section 4). */
+export interface DiffStep {
+  version: number;
+  eventType: string;
+  actorType: string;
+  fromState: string | null;
+  was: DiffOutcome;
+  /** The candidate's outcome; null for a step after the first divergence. */
+  now: DiffOutcome | null;
+  status: "same" | "diverged" | "not-comparable";
+}
+
+/** One case re-run under the candidate: its result and every step, side by side. */
+export interface SessionDiff {
+  sessionId: string;
+  caseId: string;
+  result: DiffResult;
+  steps: DiffStep[];
+}
+
 export interface DiffExpectation {
   fromState?: string;
   eventType?: string;
@@ -140,18 +160,7 @@ function bundleSessions(bundle: unknown, index: number): { flows: Record<string,
   return b as { flows: Record<string, Record<string, unknown>>; sessions: { sessionId: string; steps: BundleStep[] }[] };
 }
 
-/**
- * Re-run every case in `bundles` under `candidateFlow` on `wasm` (the current kernel),
- * and report which outcomes differ (docs/replay-diff.md). Verify the bundles first; pass
- * `baselineVerified: true` when you did. Throws DiffInputError on bad input.
- */
-export function diffBundles(
-  bundles: unknown[],
-  candidateFlow: unknown,
-  wasm: WasmBindings,
-  options: DiffOptions = {}
-): DiffReport {
-  const expectations = parseExpectations(options.expectations);
+function loadCandidate(candidateFlow: unknown, wasm: WasmBindings): { candidate: Record<string, unknown>; simulated: Record<string, unknown>; flowHash: string } {
   if (!candidateFlow || typeof candidateFlow !== "object" || Array.isArray(candidateFlow)) {
     throw new DiffInputError("The candidate flow must be a JSON object.");
   }
@@ -166,7 +175,100 @@ export function diffBundles(
     const why = loaded.errors?.length ? ` ${JSON.stringify(loaded.errors)}` : loaded.reason ? ` ${loaded.reason}` : "";
     throw new DiffInputError(`The candidate flow is not valid (${loaded.status}).${why}`);
   }
-  const simulated = asSimulated(candidate);
+  return { candidate, simulated: asSimulated(candidate), flowHash: loaded.flowHash };
+}
+
+function rerun(
+  session: { sessionId: string; steps: BundleStep[] },
+  flows: Record<string, Record<string, unknown>>,
+  candidate: Record<string, unknown>,
+  simulated: Record<string, unknown>,
+  wasm: WasmBindings,
+  where: string
+): SessionDiff {
+  const steps = session.steps;
+  if (!Array.isArray(steps) || steps.length === 0 || steps[0]!.call !== "start") {
+    throw new DiffInputError(`Session '${String(session.sessionId)}' in ${where} does not begin with a start step.`);
+  }
+  const baselineFlow = flows[String(steps[0]!.commit.audit.flowHash)];
+  if (!baselineFlow) throw new DiffInputError(`Session '${session.sessionId}' in ${where}: its flow is not in the bundle.`);
+  const sessionId = String(session.sessionId);
+  const caseId = String(steps[0]!.event.caseId ?? steps[0]!.commit.newSession.caseId);
+  const rows: DiffStep[] = steps.map((step) => {
+    const audit = step.commit.audit as Record<string, unknown>;
+    const actor = step.event.actor as { type?: unknown } | undefined;
+    return {
+      version: Number(step.commit.newSession.version),
+      eventType: String(step.event.type),
+      actorType: String(actor?.type ?? ""),
+      fromState: typeof audit.fromState === "string" ? audit.fromState : null,
+      was: outcomeOf(step.commit, flows[String(audit.flowHash)] ?? baselineFlow),
+      now: null,
+      status: "not-comparable",
+    };
+  });
+  if (baselineFlow.id !== candidate.id) return { sessionId, caseId, result: "not-applicable", steps: rows };
+
+  let result: DiffResult = "unchanged";
+  let prevSession: unknown = null;
+  for (const [i, step] of steps.entries()) {
+    const row = rows[i]!;
+    const req =
+      step.call === "start"
+        ? { sessionId, event: step.event, flow: simulated, ctx: step.ctx }
+        : { session: prevSession, event: step.event, flow: simulated, facts: step.facts ?? { facts: {} }, ctx: step.ctx };
+    const out = JSON.parse(step.call === "start" ? wasm.startJson(JSON.stringify(req)) : wasm.advanceJson(JSON.stringify(req))) as {
+      status: string;
+      commit?: BundleStep["commit"];
+      error?: { code?: string };
+    };
+    if (out.status !== "OK" || !out.commit) {
+      const code = out.error?.code ?? out.status;
+      row.now = { refusal: code };
+      row.status = "diverged";
+      result = code === "MISSING_REQUIRED_FACT" ? "needs-facts" : "refused";
+      break;
+    }
+    row.now = outcomeOf(out.commit, simulated);
+    if (canon(row.now) !== canon(row.was)) {
+      row.status = "diverged";
+      result = "changed";
+      break;
+    }
+    row.status = "same";
+    prevSession = out.commit.newSession;
+  }
+  return { sessionId, caseId, result, steps: rows };
+}
+
+/**
+ * Re-run one session under `candidateFlow` and return every step side by side: the same
+ * until the first divergence, then not comparable (docs/replay-diff.md, section 3).
+ * `flows` is the bundle's flows. Throws DiffInputError on bad input.
+ */
+export function diffSession(
+  session: { sessionId: string; steps: BundleStep[] },
+  flows: Record<string, Record<string, unknown>>,
+  candidateFlow: unknown,
+  wasm: WasmBindings
+): SessionDiff {
+  const { candidate, simulated } = loadCandidate(candidateFlow, wasm);
+  return rerun(session, flows, candidate, simulated, wasm, "this bundle");
+}
+
+/**
+ * Re-run every case in `bundles` under `candidateFlow` on `wasm` (the current kernel),
+ * and report which outcomes differ (docs/replay-diff.md). Verify the bundles first; pass
+ * `baselineVerified: true` when you did. Throws DiffInputError on bad input.
+ */
+export function diffBundles(
+  bundles: unknown[],
+  candidateFlow: unknown,
+  wasm: WasmBindings,
+  options: DiffOptions = {}
+): DiffReport {
+  const expectations = parseExpectations(options.expectations);
+  const { candidate, simulated, flowHash } = loadCandidate(candidateFlow, wasm);
 
   const totals = { cases: 0, unchanged: 0, changed: 0, needsFacts: 0, refused: 0, notApplicable: 0, expected: 0, unexpected: 0 };
   const groups = new Map<string, DiffGroup>();
@@ -174,70 +276,30 @@ export function diffBundles(
   bundles.forEach((bundle, bi) => {
     const { flows, sessions } = bundleSessions(bundle, bi);
     for (const session of sessions) {
-      const steps = session.steps;
-      if (!Array.isArray(steps) || steps.length === 0 || steps[0]!.call !== "start") {
-        throw new DiffInputError(`Session '${String(session.sessionId)}' in bundle ${bi + 1} does not begin with a start step.`);
-      }
       totals.cases += 1;
-      const baselineFlow = flows[String(steps[0]!.commit.audit.flowHash)];
-      if (!baselineFlow) {
-        throw new DiffInputError(`Session '${session.sessionId}' in bundle ${bi + 1}: its flow is not in the bundle.`);
-      }
-      if (baselineFlow.id !== candidate.id) {
+      const d = rerun(session, flows, candidate, simulated, wasm, `bundle ${bi + 1}`);
+      if (d.result === "not-applicable") {
         totals.notApplicable += 1;
         continue;
       }
-
-      let prevSession: unknown = null;
-      let first: { result: DiffGroup["result"]; step: BundleStep; was: DiffOutcome; now: DiffOutcome } | null = null;
-      for (const step of steps) {
-        const flow = flows[String(step.commit.audit.flowHash)] ?? baselineFlow;
-        const was = outcomeOf(step.commit, flow);
-        const req =
-          step.call === "start"
-            ? { sessionId: session.sessionId, event: step.event, flow: simulated, ctx: step.ctx }
-            : { session: prevSession, event: step.event, flow: simulated, facts: step.facts ?? { facts: {} }, ctx: step.ctx };
-        const out = JSON.parse(step.call === "start" ? wasm.startJson(JSON.stringify(req)) : wasm.advanceJson(JSON.stringify(req))) as {
-          status: string;
-          commit?: BundleStep["commit"];
-          error?: { code?: string };
-        };
-        if (out.status !== "OK" || !out.commit) {
-          const code = out.error?.code ?? out.status;
-          first = { result: code === "MISSING_REQUIRED_FACT" ? "needs-facts" : "refused", step, was, now: { refusal: code } };
-          break;
-        }
-        const now = outcomeOf(out.commit, simulated);
-        if (canon(now) !== canon(was)) {
-          first = { result: "changed", step, was, now };
-          break;
-        }
-        prevSession = out.commit.newSession;
-      }
-
-      if (!first) {
+      if (d.result === "unchanged") {
         totals.unchanged += 1;
         continue;
       }
-      if (first.result === "changed") totals.changed += 1;
-      else if (first.result === "needs-facts") totals.needsFacts += 1;
+      if (d.result === "changed") totals.changed += 1;
+      else if (d.result === "needs-facts") totals.needsFacts += 1;
       else totals.refused += 1;
 
-      const audit = first.step.commit.audit as Record<string, unknown>;
-      const fromState = typeof audit.fromState === "string" ? audit.fromState : null;
-      const eventType = String(first.step.event.type);
-      const key = canon([first.result, fromState, eventType, first.was, first.now]);
+      const first = d.steps.find((st) => st.status === "diverged")!;
+      const result = d.result as DiffGroup["result"];
+      const key = canon([result, first.fromState, first.eventType, first.was, first.now]);
       let group = groups.get(key);
       if (!group) {
-        group = { result: first.result, fromState, eventType, was: first.was, now: first.now, expected: false, count: 0, cases: [] };
+        group = { result, fromState: first.fromState, eventType: first.eventType, was: first.was, now: first.now!, expected: false, count: 0, cases: [] };
         groups.set(key, group);
       }
       group.count += 1;
-      group.cases.push({
-        sessionId: String(session.sessionId),
-        caseId: String(first.step.event.caseId ?? first.step.commit.newSession.caseId),
-        version: Number(first.step.commit.newSession.version),
-      });
+      group.cases.push({ sessionId: d.sessionId, caseId: d.caseId, version: first.version });
     }
   });
 
@@ -257,7 +319,7 @@ export function diffBundles(
 
   return {
     format: DIFF_REPORT_FORMAT,
-    candidate: { flowId: String(candidate.id), version: String(candidate.version), flowHash: loaded.flowHash },
+    candidate: { flowId: String(candidate.id), version: String(candidate.version), flowHash },
     kernel: { version: wasm.kernelVersion(), format: wasm.recordFormat?.() ?? null },
     baselineVerified: options.baselineVerified === true,
     ok: totals.unexpected === 0,

@@ -19,8 +19,18 @@ the JSON contract or a hash formula, and the entry will say so.
 
     An expectations file marks the changes you meant to make. Exit codes: 0, 1 when
     something unexpected changed, 2 for bad input.
-  - **`diffBundles` and `formatDiffReport`** for scripts, and for browsers, where the
-    kernel is passed in.
+  - **`diffBundles`, `diffSession` and `formatDiffReport`** for scripts, and for
+    browsers, where the kernel is passed in. `diffSession` returns one case's steps side
+    by side: the same up to the first divergence, then not comparable.
+  - **Playground: "What if the rules changed?"** It re-runs 200 past cases of an AI
+    tool-call flow with a cost limit under the limit or approver you choose, or a flow
+    you edit, and shows:
+    - the outcome groups;
+    - each case's recorded path next to the changed one.
+
+    The history is generated from a fixed seed and verified in the page. A what-if link
+    (`#w=…`) carries the rule change, so it reproduces the same result in anyone's
+    browser. The existing presets and replay links are unchanged.
   - The report (`mowa.diff-report/1-draft`) and the expectations file
     (`mowa.diff-expectations/1-draft`) are draft formats.
   - **What it can't show:** it covers flow changes only. A record holds accepted steps

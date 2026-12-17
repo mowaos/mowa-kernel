@@ -35,7 +35,9 @@ real kernel, entirely in the page: a coffee machine, a two-phase approval and an
 tool-calling guardrail. Act as different actors, step back through every decision,
 tamper with a step and watch both verification engines catch it, then download the
 bundle and check it with `npx @mowaos/verify`. Every run is a link: send it, and
-the other person's browser replays it to the same hashes. To run it locally, build the packages
+the other person's browser replays it to the same hashes. "What if the rules changed?"
+re-runs 200 past cases under a cost limit or approver you choose, and shows which outcomes
+would differ ([replay diff](docs/replay-diff.md)). To run it locally, build the packages
 (`npm test` does), then `npm run playground`.
 
 For AI agents, `npx @mowaos/mcp try` (from 0.6.0; in this checkout, `npm run demo:agent`)

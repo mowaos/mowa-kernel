@@ -6,8 +6,9 @@ import * as host from "@mowaos/host-browser";
 import * as verify from "@mowaos/verify";
 
 import { createEngine } from "./engine.js";
-import { decodeLink, encodeLink } from "./link.js";
+import { decodeLink, decodeWhatIf, encodeLink, encodeWhatIf } from "./link.js";
 import { FINALE, PRESETS } from "./presets.js";
+import { APPROVERS, DEFAULT_LIMIT, candidateFlow, describeOutcome, generateHistory } from "./whatif.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -301,6 +302,14 @@ async function syncUrl() {
 // ?preset=guardrail), or the first preset.
 async function openFromLocation() {
   const hash = location.hash.slice(1);
+  if (hash.startsWith("w=")) {
+    try {
+      await openWhatIf(hash.slice(2));
+      return;
+    } catch (err) {
+      $("whatif-result").replaceChildren(h("p", { class: "whatif-error" }, `This what-if link could not be read (${err.message}).`));
+    }
+  }
   if (hash.startsWith("r=")) {
     try {
       const link = await decodeLink(hash.slice(2), PRESETS);
@@ -446,6 +455,163 @@ function renderGuide() {
   box.replaceChildren(...content.filter(Boolean));
 }
 
+// ---- what if the rules changed? ---------------------------------------------------
+// Re-runs a seeded history of past cases under a changed flow with @mowaos/verify's
+// diffBundles and diffSession: the same code as `mowa-verify diff`.
+
+const whatif = { bundle: null, candidate: null, link: null, report: null, sessionId: null };
+
+function ensureHistory() {
+  if (whatif.bundle) return;
+  const t = performance.now();
+  const bundle = generateHistory(kernel);
+  return verify.verifyBundleWith(bundle, kernel).then((report) => {
+    if (!report.ok) throw new Error("the generated history did not verify");
+    whatif.bundle = bundle;
+    const steps = bundle.sessions.reduce((n, s) => n + s.steps.length, 0);
+    whatif.historyNote = `${bundle.sessions.length} cases (${steps} steps) recorded and verified in ${Math.round(performance.now() - t)} ms.`;
+  });
+}
+
+/** Run the diff for `candidate`; `link` is what a what-if link should carry. */
+async function runWhatIf(candidate, link, sessionId = null) {
+  $("whatif-status").textContent = "Recording and verifying the history…";
+  await ensureHistory();
+  const t = performance.now();
+  let report;
+  try {
+    report = verify.diffBundles([whatif.bundle], candidate, kernel, { baselineVerified: true });
+  } catch (err) {
+    whatif.report = null;
+    $("whatif-link").disabled = true;
+    $("whatif-status").textContent = whatif.historyNote;
+    $("whatif-result").replaceChildren(h("p", { class: "whatif-error" }, err.message));
+    $("whatif-case").replaceChildren();
+    return;
+  }
+  whatif.candidate = candidate;
+  whatif.link = link;
+  whatif.report = report;
+  const first = report.groups[0]?.cases[0]?.sessionId ?? null;
+  whatif.sessionId = sessionId && whatif.bundle.sessions.some((s) => s.sessionId === sessionId) ? sessionId : first;
+  $("whatif-link").disabled = false;
+  $("whatif-status").textContent = `${whatif.historyNote} Diff in ${Math.round(performance.now() - t)} ms.`;
+  renderWhatIf();
+}
+
+function renderWhatIf() {
+  const r = whatif.report;
+  if (!r) return;
+  const t = r.totals;
+  const differ = t.changed + t.refused + t.needsFacts;
+  const summary = differ === 0
+    ? `No outcome would change: all ${t.unchanged} cases end the same way.`
+    : `${differ} of ${t.cases} cases would have gone differently: ${t.changed} changed, ${t.refused} refused, ${t.needsFacts} need facts that were never supplied. ${t.unchanged} unchanged.`;
+  $("whatif-result").replaceChildren(
+    h("p", { class: "whatif-summary", "data-whatif-summary": `${t.unchanged}/${t.changed}/${t.refused}/${t.needsFacts}` }, summary),
+    h("ul", { class: "whatif-groups" },
+      r.groups.map((g) =>
+        h("li", {},
+          h("div", {}, h("strong", {}, `${g.count} × `),
+            `${g.fromState ?? "start"} + ${g.eventType}: ${describeOutcome(g.was)} → ${describeOutcome(g.now)}`),
+          h("div", { class: "cases" },
+            g.cases.slice(0, 24).map((c) =>
+              h("button", {
+                type: "button",
+                class: "ghost",
+                "data-case": c.sessionId,
+                "aria-pressed": String(c.sessionId === whatif.sessionId),
+                onclick: () => run(async () => {
+                  whatif.sessionId = c.sessionId;
+                  renderWhatIf();
+                }),
+              }, c.caseId)),
+            g.cases.length > 24 ? h("span", { class: "muted" }, `… and ${g.cases.length - 24} more`) : null))))
+  );
+  renderWhatIfCase();
+}
+
+function renderWhatIfCase() {
+  const session = whatif.bundle.sessions.find((s) => s.sessionId === whatif.sessionId);
+  if (!session) {
+    $("whatif-case").replaceChildren();
+    return;
+  }
+  const d = verify.diffSession(session, whatif.bundle.flows, whatif.candidate, kernel);
+  const label = { same: "same", diverged: "first difference", "not-comparable": "not compared" };
+  $("whatif-case").replaceChildren(
+    h("h3", {}, `${d.caseId}: the recorded path next to the changed flow`),
+    h("div", { class: "table-wrap" },
+      h("table", { id: "whatif-steps" },
+        h("thead", {}, h("tr", {}, ["Step", "Event", "By", "Recorded", "With the change", ""].map((x) => h("th", {}, x)))),
+        h("tbody", {},
+          d.steps.map((st) =>
+            h("tr", { class: st.status },
+              h("td", {}, String(st.version)),
+              h("td", {}, st.eventType),
+              h("td", {}, st.actorType),
+              h("td", {}, describeOutcome(st.was)),
+              h("td", {}, st.status === "not-comparable" ? "—" : describeOutcome(st.now)),
+              h("td", {}, label[st.status])))))),
+    d.steps.some((st) => st.status === "not-comparable")
+      ? h("p", { class: "muted small" }, "Later steps aren't compared: they were people and systems reacting to the recorded path, not to the changed one.")
+      : null
+  );
+}
+
+function whatIfFromControls() {
+  const limit = Number($("whatif-limit").value);
+  const approver = $("whatif-approver").value;
+  if (!Number.isInteger(limit) || limit < 0 || limit > 1_000_000) {
+    $("whatif-result").replaceChildren(h("p", { class: "whatif-error" }, "The limit must be a whole number of cents from 0 to 1,000,000."));
+    return null;
+  }
+  const flow = candidateFlow({ limit, approver });
+  $("whatif-json").value = JSON.stringify(flow, null, 2);
+  return runWhatIf(flow, { limit, approver });
+}
+
+function whatIfFromJson() {
+  let flow;
+  try {
+    flow = JSON.parse($("whatif-json").value);
+  } catch (err) {
+    $("whatif-result").replaceChildren(h("p", { class: "whatif-error" }, `That isn't valid JSON: ${err.message}`));
+    return null;
+  }
+  return runWhatIf(flow, { flow });
+}
+
+async function copyWhatIfLink() {
+  const fragment = await encodeWhatIf({ ...whatif.link, sessionId: whatif.sessionId });
+  const url = `${location.origin}${location.pathname}#w=${fragment}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    $("whatif-note").textContent = "Link copied. It carries the rule change, not the cases: anyone who opens it gets the same history and the same result.";
+  } catch {
+    $("whatif-json").value = url;
+    $("whatif-json-box").open = true;
+    $("whatif-note").textContent = "Copy the link from the box above.";
+  }
+}
+
+async function openWhatIf(fragment) {
+  const w = await decodeWhatIf(fragment, APPROVERS);
+  await loadPreset(PRESETS[0].key);
+  if (w.flow) {
+    $("whatif-json").value = JSON.stringify(w.flow, null, 2);
+    $("whatif-json-box").open = true;
+    await runWhatIf(w.flow, { flow: w.flow }, w.sessionId);
+  } else {
+    $("whatif-limit").value = String(w.limit);
+    $("whatif-approver").value = w.approver;
+    const flow = candidateFlow({ limit: w.limit, approver: w.approver });
+    $("whatif-json").value = JSON.stringify(flow, null, 2);
+    await runWhatIf(flow, { limit: w.limit, approver: w.approver }, w.sessionId);
+  }
+  $("whatif").scrollIntoView();
+}
+
 // ---- wiring ------------------------------------------------------------------------
 
 for (const btn of document.querySelectorAll(".help-btn")) {
@@ -489,6 +655,12 @@ $("export").addEventListener("click", () =>
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   })
 );
+$("whatif-approver").replaceChildren(...APPROVERS.map((a) => h("option", { value: a }, a)));
+$("whatif-limit").value = String(DEFAULT_LIMIT);
+$("whatif-json").value = JSON.stringify(candidateFlow(), null, 2);
+$("whatif-run").addEventListener("click", () => run(whatIfFromControls));
+$("whatif-run-json").addEventListener("click", () => run(whatIfFromJson));
+$("whatif-link").addEventListener("click", () => run(copyWhatIfLink));
 $("version").textContent = `Kernel ${kernel.kernelVersion()}`;
 
 await run(openFromLocation);

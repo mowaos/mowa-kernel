@@ -96,3 +96,49 @@ export async function decodeLink(fragment, presets) {
   if (Number.isNaN(tamper) || Number.isNaN(at)) throw new LinkError("bad step index");
   return { preset, attempts, tamper, at };
 }
+
+// What-if links (#w=…): the rule change from the "What if the rules changed?" panel, so
+// "here is what my change would have done" is one link. Same encoding as replay links.
+//   { v: 1, l?: limit, a?: approver, f?: flow, c?: sessionId }
+// Either the simple controls (l, a) or a whole edited flow (f), plus the case shown.
+// The history itself is not in the link: it is generated from a fixed seed.
+
+/** `{ limit, approver } | { flow }`, plus `sessionId` → link fragment (no "#w="). */
+export async function encodeWhatIf({ limit, approver, flow, sessionId } = {}) {
+  const data = { v: 1 };
+  if (flow) data.f = flow;
+  else {
+    data.l = limit;
+    data.a = approver;
+  }
+  if (sessionId) data.c = sessionId;
+  const json = new TextEncoder().encode(JSON.stringify(data));
+  return toBase64Url(await pipe(json, new CompressionStream("deflate-raw")));
+}
+
+/** Link fragment → `{ limit, approver, flow, sessionId }`. Throws LinkError on anything unexpected. */
+export async function decodeWhatIf(fragment, approvers) {
+  let data;
+  try {
+    const json = await pipe(fromBase64Url(fragment), new DecompressionStream("deflate-raw"), MAX_JSON_BYTES);
+    data = JSON.parse(new TextDecoder().decode(json));
+  } catch (err) {
+    throw err instanceof LinkError ? err : new LinkError("unreadable link");
+  }
+  if (!data || typeof data !== "object" || data.v !== 1) throw new LinkError("unknown link version");
+  const out = { limit: null, approver: null, flow: null, sessionId: null };
+  if (data.f !== undefined) {
+    if (!data.f || typeof data.f !== "object" || Array.isArray(data.f)) throw new LinkError("bad flow");
+    out.flow = data.f;
+  } else {
+    if (!Number.isInteger(data.l) || data.l < 0 || data.l > 1_000_000) throw new LinkError("bad limit");
+    if (!approvers.includes(data.a)) throw new LinkError("bad approver");
+    out.limit = data.l;
+    out.approver = data.a;
+  }
+  if (data.c !== undefined) {
+    if (typeof data.c !== "string" || !NAME.test(data.c)) throw new LinkError("bad case");
+    out.sessionId = data.c;
+  }
+  return out;
+}

@@ -126,6 +126,34 @@
       <p class="muted small">The bundle holds every step's inputs and outputs. The verifier replays them on its own copy of the kernel and recomputes each hash from the <a href="https://github.com/mowaos/mowa-kernel/blob/main/docs/hashing-spec.md">hashing specification</a>.</p>
     </section>
   </div>
+
+  <section id="whatif" class="panel whatif-panel" aria-labelledby="h-whatif">
+    <h2 id="h-whatif">What if the rules changed? <button type="button" class="help-btn" aria-expanded="false" aria-controls="help-whatif" aria-label="What is What if the rules changed?">?</button></h2>
+    <p id="help-whatif" class="help small" hidden>Every recorded step keeps its inputs: the event, the facts the host supplied, and the time. So past cases can be run again under a changed flow, here in your browser, to see which outcomes would have been different. Each case is compared up to its first difference; after that, people would have reacted to a different path, so later steps are not compared.</p>
+    <p class="small">200 past cases of an AI tool-call flow: the agent proposes a call, a policy check and a cost limit (500 cents) decide whether it goes to a person or to review. They are recorded and verified in your browser on first use, from a fixed seed, so everyone gets the same cases.</p>
+    <div class="row whatif-controls">
+      <label class="field">Send calls costing more than (cents) to review
+        <input id="whatif-limit" type="number" min="0" max="1000000" step="10" value="500">
+      </label>
+      <label class="field">Who may approve a call
+        <select id="whatif-approver"></select>
+      </label>
+      <button id="whatif-run" type="button">Run the diff</button>
+    </div>
+    <details id="whatif-json-box">
+      <summary>Edit the flow JSON instead</summary>
+      <textarea id="whatif-json" class="whatif-json" rows="14" spellcheck="false" aria-label="Candidate flow JSON"></textarea>
+      <div class="row"><button id="whatif-run-json" type="button">Run the diff with this flow</button></div>
+    </details>
+    <p id="whatif-status" class="muted small" aria-live="polite"></p>
+    <div id="whatif-result" aria-live="polite"></div>
+    <div id="whatif-case"></div>
+    <div class="row">
+      <button id="whatif-link" type="button" class="ghost" disabled>Copy link to this what-if</button>
+    </div>
+    <p id="whatif-note" class="muted small" aria-live="polite">It covers changes to the flow only. Attempts the kernel refused are not recorded, so it can't show what a looser rule would have let through when the old one refused. Nothing is uploaded.</p>
+    <p class="muted small">This is the same code as <code>mowa-verify diff</code> in <code>@mowaos/verify</code>, coming in its next release (<a href="https://github.com/mowaos/mowa-kernel/blob/main/docs/replay-diff.md">replay diff</a>).</p>
+  </section>
 </main>
 
 <footer class="foot muted small">

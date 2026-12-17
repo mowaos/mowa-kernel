@@ -10,7 +10,7 @@ import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { MemoryStorage, MowaBrowserHost, WasmKernelBridge } from "../../host-browser/dist/index.js";
-import { DiffInputError, diffBundles, flowHashOf, formatDiffReport, loadWasmModule, verifyBundle } from "../dist/index.js";
+import { DiffInputError, diffBundles, diffSession, flowHashOf, formatDiffReport, loadWasmModule, verifyBundle } from "../dist/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "../dist/cli.js");
@@ -222,6 +222,22 @@ describe("diffBundles", () => {
       /empty/
     );
     assert.throws(() => diffBundles([{ format: "other" }], baseFlow, wasm), /not a mowa.verification-bundle\/1/);
+  });
+
+  it("diffSession: one case side by side, the same up to the first divergence, then not comparable", () => {
+    const f = clone(baseFlow);
+    f.nodes.proposed.transitions.APPROVE_CALL.allowedActors = ["SUPERVISOR"];
+    const s2 = bundle.sessions.find((s) => s.sessionId === "s2");
+    const d = diffSession(s2, bundle.flows, f, wasm);
+    assert.equal(d.result, "refused");
+    assert.equal(d.caseId, "case-s2");
+    assert.deepEqual(d.steps.map((x) => x.status), ["same", "same", "diverged", "not-comparable"]);
+    assert.deepEqual(d.steps.map((x) => x.actorType), ["AI", "AI", "HUMAN", "AI"]);
+    assert.deepEqual(d.steps[2].now, { refusal: "UNAUTHORIZED" });
+    assert.equal(d.steps[3].now, null);
+    const same = diffSession(s2, bundle.flows, baseFlow, wasm);
+    assert.equal(same.result, "unchanged");
+    assert.ok(same.steps.every((x) => x.status === "same"));
   });
 
   it("is deterministic: the same inputs give the same report", () => {

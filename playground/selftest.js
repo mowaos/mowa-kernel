@@ -146,6 +146,25 @@ export async function selftest() {
     check($("badge").textContent.startsWith("PASS"), "bad link left the page broken");
     log.push("bad replay link rejected cleanly");
 
+    progress("what if");
+    // "What if the rules changed?": a lower cost limit, run on the seeded history.
+    set($("whatif-limit"), "300", "input");
+    set($("whatif-approver"), "HUMAN");
+    $("whatif-run").click();
+    await idle();
+    const summary = document.querySelector("[data-whatif-summary]");
+    check(summary?.dataset.whatifSummary === "177/23/0/0", `what-if counts: ${summary?.dataset.whatifSummary} (${$("whatif-status").textContent})`);
+    check(document.querySelector("#whatif-steps tr.diverged"), "what-if: no first difference shown");
+    const other = document.querySelectorAll("[data-case]")[1];
+    other.click();
+    await idle();
+    check(document.querySelector("#whatif-case h3").textContent.startsWith(other.textContent), "what-if: clicking a case did not show it");
+    check(!$("whatif-link").disabled, "what-if: link button disabled");
+    const { encodeWhatIf } = await import("./link.js");
+    await navigate(`#w=${await encodeWhatIf({ limit: 300, approver: "SUPERVISOR" })}`);
+    check(document.querySelector("[data-whatif-summary]")?.dataset.whatifSummary === "154/23/23/0", "what-if link did not reproduce its result");
+    log.push(`what if: ${$("whatif-status").textContent}`);
+
     progress("indexeddb anchors");
     log.push(await indexedDbAnchors());
     log.push(await indexedDbDecisions());
