@@ -1,10 +1,12 @@
 import { evaluateAnchors, type AnchorOptions } from "./anchor-report.js";
 import { evaluateReferences, type ReferenceOptions } from "./context-refs.js";
+import { evaluateMigrations, type MigrationOptions } from "./migration-approval.js";
 import { evaluatePeople, type PersonOptions } from "./person.js";
 import {
   effectIdOf,
   expectedHashes,
   flowHashOf,
+  mappingHashOf,
   resultHashOf,
 } from "./spec-hash.js";
 import type {
@@ -80,13 +82,13 @@ function checkPureJsHashes(
   stepIndex: number,
   errors: VerificationFailure[]
 ): void {
-  const op = step.call === "start" ? "start" : "advance";
+  const op = step.call === "start" ? "start" : step.call === "migrate" ? "migrate" : "advance";
   const expected = expectedHashes(
     op,
     sessionId,
     fromVersion,
     step.event,
-    step.facts,
+    op === "migrate" ? { facts: {} } : step.facts,
     step.ctx,
     flow
   );
@@ -140,19 +142,21 @@ function checkPureJsHashes(
 export async function verifyBundleWith(
   bundleInput: unknown,
   wasm: WasmBindings,
-  options: AnchorOptions & PersonOptions & ReferenceOptions & { referenceKernels?: WasmBindings[] } = {}
+  options: AnchorOptions & PersonOptions & ReferenceOptions & MigrationOptions & { referenceKernels?: WasmBindings[] } = {}
 ): Promise<VerifyReport> {
   const integrity = await verifyIntegrity(bundleInput, wasm, options.referenceKernels ?? []);
   const bundle = isPlainObject(bundleInput) ? bundleInput : {};
   const anchors = await evaluateAnchors(bundle, options);
   const people = await evaluatePeople(bundle, options);
   const references = await evaluateReferences(bundle, options);
+  const migrations = await evaluateMigrations(bundle, options);
   return {
     ...integrity,
-    ok: integrity.integrityOk && anchors.ok && people.ok && references.ok,
+    ok: integrity.integrityOk && anchors.ok && people.ok && references.ok && migrations.ok,
     anchors,
     people,
     references,
+    migrations,
   };
 }
 
@@ -161,7 +165,7 @@ async function verifyIntegrity(
   bundleInput: unknown,
   wasm: WasmBindings,
   referenceKernels: WasmBindings[]
-): Promise<Omit<VerifyReport, "ok" | "anchors" | "people" | "references">> {
+): Promise<Omit<VerifyReport, "ok" | "anchors" | "people" | "references" | "migrations">> {
   const verifierKernelVersion = wasm.kernelVersion();
   const kernels = kernelsByFormat(wasm, referenceKernels);
   const verifierRecordFormats = [...kernels.keys()];
@@ -321,6 +325,17 @@ async function verifyIntegrity(
     }
   }
 
+  // 1b. Mappings (since 0.15): each hashes to its key, by the pure-JS hasher.
+  const mappings = isPlainObject(bundleInput.mappings) ? bundleInput.mappings : {};
+  if (bundleInput.mappings !== undefined && !isPlainObject(bundleInput.mappings)) {
+    errors.push({ scope: "bundle", field: "mappings", message: "Bundle 'mappings' must be an object keyed by mappingHash." });
+  }
+  for (const [hash, mapping] of Object.entries(mappings)) {
+    if (mappingHashOf(mapping) !== hash) {
+      errors.push({ scope: "bundle", field: `mappings.${hash}`, message: `Mapping key '${hash}' does not match its hash '${mappingHashOf(mapping)}'.` });
+    }
+  }
+
   // 2. Replay every session step-by-step.
   const sessionResults: SessionVerificationResult[] = [];
   const seenSessionIds = new Set<string>();
@@ -376,15 +391,18 @@ async function verifyIntegrity(
         break;
       }
 
-      const expectedCall = i === 0 ? "start" : "advance";
-      if (step.call !== expectedCall) {
+      const callOk = i === 0 ? step.call === "start" : step.call === "advance" || step.call === "migrate";
+      if (!callOk) {
         errors.push({
           scope: "step",
           sessionId,
           stepIndex: i,
           version: step.commit.newSession.version,
           field: "call",
-          message: `Expected step ${i} call to be '${expectedCall}', got '${String(step.call)}'.`,
+          message:
+            i === 0
+              ? `Expected step 0 call to be 'start', got '${String(step.call)}'.`
+              : `Expected step ${i} call to be 'advance' or 'migrate', got '${String(step.call)}'.`,
         });
         break;
       }
@@ -448,6 +466,44 @@ async function verifyIntegrity(
       }
       const kernel = pick.kernel;
 
+      // A migration step (since 0.15) replays from the old flow, the new flow and the
+      // mapping, all from the bundle (migration.md, section 4.5).
+      let migration: { oldFlow: Record<string, unknown>; mapping: unknown } | null = null;
+      if (step.call === "migrate") {
+        const fail = (field: string, message: string) => errors.push({ scope: "step", sessionId, stepIndex: i, version: i, field, message });
+        const oldHash = prevSession?.flowHash;
+        const oldFlow = typeof oldHash === "string" ? bundle.flows[oldHash] : undefined;
+        const mappingHash = step.commit.audit.mappingHash;
+        if (!oldFlow) {
+          fail("audit.fromFlowHash", `The flow migration step ${i} moves from ('${String(oldHash)}') is missing from bundle.flows.`);
+          break;
+        }
+        if (step.commit.audit.fromFlowHash !== oldHash) {
+          fail("audit.fromFlowHash", `Migration step ${i} names fromFlowHash '${String(step.commit.audit.fromFlowHash)}', but the session was on '${String(oldHash)}'.`);
+        }
+        if (typeof mappingHash !== "string" || !Object.hasOwn(mappings, mappingHash)) {
+          fail("audit.mappingHash", `The mapping of migration step ${i} ('${String(mappingHash)}') is missing from bundle.mappings.`);
+          break;
+        }
+        if (step.facts !== undefined) {
+          fail("facts", `Migration step ${i} carries facts; a migration has none.`);
+        }
+        if (typeof kernel.migrateJson !== "function") {
+          fail("audit.format", `The kernel of record format '${String(stepFormat)}' has no migrate operation.`);
+          break;
+        }
+        migration = { oldFlow, mapping: mappings[mappingHash] };
+      } else if (step.commit.audit.fromFlowHash != null || step.commit.audit.mappingHash != null) {
+        errors.push({
+          scope: "step",
+          sessionId,
+          stepIndex: i,
+          version: i,
+          field: "call",
+          message: `Step ${i} records a migration (fromFlowHash, mappingHash) but its call is '${String(step.call)}'.`,
+        });
+      }
+
       // Engine 1: WASM replay with the format's reference kernel
       const replayFlow = asReplayable(flow);
       const reqJson =
@@ -458,18 +514,29 @@ async function verifyIntegrity(
               flow: replayFlow,
               ctx: step.ctx,
             })
-          : JSON.stringify({
-              session: prevSession,
-              event: step.event,
-              flow: replayFlow,
-              facts: step.facts ?? { facts: {} },
-              ctx: step.ctx,
-            });
+          : migration
+            ? JSON.stringify({
+                session: prevSession,
+                event: step.event,
+                oldFlow: asReplayable(migration.oldFlow),
+                newFlow: replayFlow,
+                mapping: migration.mapping,
+                ctx: step.ctx,
+              })
+            : JSON.stringify({
+                session: prevSession,
+                event: step.event,
+                flow: replayFlow,
+                facts: step.facts ?? { facts: {} },
+                ctx: step.ctx,
+              });
 
       const wasmRaw =
         step.call === "start"
           ? kernel.startJson(reqJson)
-          : kernel.advanceJson(reqJson);
+          : migration
+            ? kernel.migrateJson!(reqJson)
+            : kernel.advanceJson(reqJson);
       const wasmOut = JSON.parse(wasmRaw) as {
         status: string;
         commit?: BundleStep["commit"];
@@ -483,7 +550,7 @@ async function verifyIntegrity(
           sessionId,
           stepIndex: i,
           version: i,
-          message: `WASM replay failed at step ${i} (version ${i}): status '${wasmOut.status}'.`,
+          message: `WASM replay failed at step ${i} (version ${i}): status '${wasmOut.status}'${(wasmOut.error as { code?: string } | undefined)?.code ? ` (${(wasmOut.error as { code: string }).code})` : ""}.`,
         });
         break;
       }
@@ -508,6 +575,16 @@ async function verifyIntegrity(
       // Engine 2: Pure-JS canonical hash verification
       const fromVersion = prevSession === null ? null : i - 1;
       checkPureJsHashes(sessionId, fromVersion, step, flow, i, errors);
+      if (migration && step.commit.audit.mappingHash !== mappingHashOf(migration.mapping)) {
+        errors.push({
+          scope: "step",
+          sessionId,
+          stepIndex: i,
+          version: i,
+          field: "audit.mappingHash",
+          message: `Pure-JS spec hash mismatch for 'audit.mappingHash': expected '${mappingHashOf(migration.mapping)}', got '${String(step.commit.audit.mappingHash)}'.`,
+        });
+      }
 
       prevSession = wasmOut.commit.newSession;
       stepsVerified += 1;

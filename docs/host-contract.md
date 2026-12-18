@@ -225,10 +225,12 @@ kernel release that recorded them.
 keyed by that hash ([context-refs.md](context-refs.md), section 3). A host SHOULD
 include them, so a verifier can check which policy was in force.
 
-**Migrations (planned for 0.15, [migration.md](migration.md), section 4).** A bundle
-whose steps include a migration will carry `mappings` (each mapping, keyed by its hash)
+**Migrations (since 0.15, draft, [migration.md](migration.md), section 4).** A bundle
+whose steps include a migration carries `mappings` (each mapping, keyed by its hash)
 and, for operator-approved steps, `migrationBatches` (each signed batch, keyed by its
-hash). A migration step's `call` will be `migrate`; it has no `facts`.
+hash, as `{batch, keyId, sig}`). A migration step's `call` is `migrate`; it has no
+`facts`. A step whose `call` is not `migrate` must have `fromFlowHash` and `mappingHash`
+null.
 
 **Anchors (since 0.7.0, [anchoring.md](anchoring.md)).** A bundle MAY carry an `anchors`
 array. Each anchor proves that an issuer was shown a session's history up to one version,

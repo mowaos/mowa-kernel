@@ -69,8 +69,8 @@ recorded step will approve, so a person previews exactly what they approve.
 ## 4. The recorded step (0.15)
 
 **Draft.** The kernel operation (section 4.2) is in the 0.15 kernel and specified in
-kernel-spec.md, section 12. The approval checks (sections 4.3–4.5) are not built yet: a
-verifier does not check migration approvals until a release says so. This section may
+kernel-spec.md, section 12; `@mowaos/verify` 0.15 replays migration steps and checks
+their approvals (section 4.5). The host has no migration call yet. This section may
 change until 0.15 ships.
 
 ### 4.1 Overview
@@ -185,9 +185,19 @@ For each step whose audit record has a non-null `fromFlowHash`:
      `root` and `size`; `notAfter`, if set, is not before `audit.timestamp`.
 3. **Report:** each batch once, as one decision covering `size` cases, with the cases this
    bundle holds; each person-approved migration as a signed step.
-4. **Verdict:** a migration step without a valid approval is reported. Under
-   `--require-migration-approval` it fails. A signature by an operator or person the
-   verifier has no key for is `UNTRUSTED`: not a failure, and not evidence.
+4. **Verdict:** a migration step without an approval (`MISSING`), with one by a key the
+   verifier was not given (`UNTRUSTED`: not evidence), or approved by a batch whose
+   `notAfter` is before its decision time (`EXPIRED`) is reported, and fails only under
+   `--require-migration-approval`. An approval that is malformed, does not verify
+   (`SIGNATURE_INVALID`), or names a batch that does not cover the step (`NOT_COVERED`:
+   another operator, mapping, format or case, or a case that moved on) always fails, as
+   a person signature that does not verify does. A step that carries `mowa.migration` but
+   is not a migration is `MALFORMED`, and so is a migration signed with the person names
+   from before 0.13 (`personKey`, `personSig`).
+5. **Batches** are checked whole: the batch hashes to its key in `migrationBatches`, it
+   has exactly the fields of section 4.4 (an unknown field is `MALFORMED`: the signature
+   would cover it), and `keyId` and `sig` are well formed. A tool SHOULD warn above
+   10,000 cases (section 4.6); `mowa-verify` prints a warning on stderr.
 
 Operator keys come only from the verifier's own configuration: `--operators <file>`, one
 `<operatorId>=[<algorithm>:]<base64 public key>` per line (hashing-spec.md, section 11.2),

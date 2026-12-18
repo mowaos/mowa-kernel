@@ -46,6 +46,18 @@ export function parseSystemsFile(text: string): [source: string, publicKey: stri
   return lines(text).map(parseSystemsSpec);
 }
 
+/** One `<operator id>=[<algorithm>:]<base64 key>` entry: an operator's key, for migration batches (since 0.15). */
+export function parseOperatorsSpec(line: string): [operatorId: string, publicKey: string] {
+  const at = line.indexOf("=");
+  if (at <= 0) throw new Error(`--operators expects <operator id>=<key> or a file of them, got '${line}'.`);
+  return [line.slice(0, at), line.slice(at + 1)];
+}
+
+/** The entries of an operators file, one per line, as in a trust file. */
+export function parseOperatorsFile(text: string): [operatorId: string, publicKey: string][] {
+  return lines(text).map(parseOperatorsSpec);
+}
+
 /** `<whole number><s|m|h|d>`, such as 30d, in milliseconds. */
 export function parseDuration(value: string): number {
   const m = /^(\d+)(s|m|h|d)$/.exec(value);

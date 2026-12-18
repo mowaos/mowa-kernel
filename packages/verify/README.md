@@ -80,6 +80,20 @@ npx @mowaos/verify bundle.json --require-references
 
 A malformed reserved name, a policy document in `contextData` that does not hash to its name, or a fact signature that does not verify gives `REFERENCES FAIL`. A `SYSTEM` step without `mowa.policy` or `mowa.trigger` gives `REFERENCES FLAGGED`, which does not fail the bundle, unless `--require-references` is given (`requireReferences` in the API). The report lists `SYSTEM` steps by trigger and policies named but not supplied.
 
+## Migrations (draft, from 0.15)
+
+A migration step moves an open case to a new version of its flow by a mapping ([docs/migration.md](https://github.com/mowaos/mowa-kernel/blob/main/docs/migration.md), section 4). The verifier replays it with the kernel's `migrate`, from both flows and the mapping, which the bundle carries (`mappings`). It then checks the step's approval: a person's signature for that case, or an operator's signed batch of cases (`migrationBatches`), against keys you give it:
+
+```bash
+# Trust an operator's key: one <operator id>=<key> per line, or repeat --operators operator:ops=<key>
+npx @mowaos/verify bundle.json --operators operators.keys --people people.keys
+
+# Fail unless every migration step is approved by a trusted key
+npx @mowaos/verify bundle.json --operators operators.keys --require-migration-approval
+```
+
+The report adds a line: `MIGRATIONS APPROVED`, `MIGRATIONS NOT APPROVED` or `MIGRATIONS FAIL`, with each batch once, as one decision covering its cases. An approval by a key you did not give, a missing approval and a batch used after its `notAfter` are reported, and fail only under `--require-migration-approval`. An approval that is malformed, does not verify, or names a batch that does not cover the step (another operator, mapping, format or case) fails the bundle.
+
 ## CLI Usage
 
 ```bash

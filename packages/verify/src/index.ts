@@ -10,5 +10,6 @@ export * from "./format.js";
 export * from "./options.js";
 export * from "./diff.js";
 export * from "./migrate.js";
+export * from "./migration-approval.js";
 export { jsonEqual, verifyBundleWith } from "./verify-core.js";
 export { loadReferenceKernels, loadWasmModule, verifyBundle } from "./verify.js";

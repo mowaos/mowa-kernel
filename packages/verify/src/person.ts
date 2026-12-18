@@ -228,6 +228,8 @@ export async function evaluatePeople(bundle: Record<string, unknown>, options: P
       const version = typeof commit.version === "number" ? commit.version : null;
       const state: SignedState = { sessionId: s.sessionId, prevResultHash };
       prevResultHash = typeof audit.resultHash === "string" ? audit.resultHash : prevResultHash;
+      // A migration step's approval is checked with the migration report (since 0.15).
+      if (typeof audit.fromFlowHash === "string") continue;
       if (!signed && !actorId.startsWith(PERSON_ID_PREFIX)) continue;
       const at = { sessionId: s.sessionId, version, actorId };
       if (!signed) {

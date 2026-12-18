@@ -20,6 +20,8 @@ export const FACTS_REF = "mowa.facts";
 export const FACT_REF_PREFIX = "mowa.fact.";
 export const TRIGGER_REF = "mowa.trigger";
 export const AUTH_REF = "mowa.auth";
+/** An operator batch approving a migration step (context-refs.md, section 9; since 0.15). */
+export const MIGRATION_REF = "mowa.migration";
 export const SYSTEM_ACTOR = "SYSTEM";
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -48,6 +50,23 @@ export interface FactRef {
   src: string;
   v: string;
   sig?: string;
+}
+
+/** A `mowa.migration` value: `batch=<H(batch)>;leaf=<index>;path=<hash>.<hash>…`, empty path for a batch of one. */
+export interface MigrationRef {
+  batch: string;
+  leaf: number;
+  path: string[];
+}
+
+export function parseMigrationRef(value: string): MigrationRef | null {
+  const f = exactFields(value, ["batch", "leaf", "path"]);
+  if (!f || !HEX64.test(f.batch!) || !SEQ.test(f.leaf!)) return null;
+  const leaf = Number(f.leaf);
+  if (!Number.isSafeInteger(leaf)) return null;
+  const path = f.path === "" ? [] : f.path!.split(".");
+  if (path.length > 64 || !path.every((h) => HEX64.test(h))) return null;
+  return { batch: f.batch!, leaf, path };
 }
 
 export function parseFactRef(value: string): FactRef | null {
@@ -92,8 +111,8 @@ export function contextRefProblem(name: string, value: string): string | null {
       return HEX64.test(value) ? null : "expected a keyId: 64 lowercase hex";
     case "mowa.personSig":
       return BASE64.test(value) ? null : "expected base64 with padding";
-    case "mowa.migration":
-      return "reserved for a later release";
+    case MIGRATION_REF:
+      return parseMigrationRef(value) ? null : "expected batch=<64 hex>;leaf=<index>;path=<64 hex>.<64 hex>… (empty for a batch of one)";
     default:
       return "not a reserved name (context-refs.md, section 1)";
   }

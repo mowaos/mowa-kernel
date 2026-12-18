@@ -8,10 +8,13 @@ export interface WasmBindings {
    * formats (0.12.0 or earlier): it verifies only bundles of its own exact release.
    */
   recordFormat?(): string;
+  /** `migrate` (since 0.15, format draft.3): kernels of older formats don't have it. */
+  migrateJson?(reqJson: string): string;
 }
 
 export interface BundleStep {
-  call: "start" | "advance";
+  /** `migrate` since 0.15: a migration step, which has no `facts` (migration.md, section 4). */
+  call: "start" | "advance" | "migrate";
   event: Record<string, unknown>;
   facts?: Record<string, unknown>;
   ctx: Record<string, unknown>;
@@ -60,13 +63,18 @@ export interface VerificationBundle {
     steps: BundleStep[];
   }>;
   contextData?: Record<string, unknown>;
+  /** The mappings of the bundle's migration steps, keyed by `mappingHash` (since 0.15). */
+  mappings?: Record<string, unknown>;
+  /** The signed operator batches its migration steps name, keyed by the batch's hash (since 0.15). */
+  migrationBatches?: Record<string, unknown>;
 }
 
 import type { AnchorOptions, AnchorReport } from "./anchor-report.js";
 import type { PersonOptions, PersonReport } from "./person.js";
 import type { ReferenceOptions, ReferenceReport } from "./context-refs.js";
+import type { MigrationOptions, MigrationReport } from "./migration-approval.js";
 
-export interface VerifyOptions extends AnchorOptions, PersonOptions, ReferenceOptions {
+export interface VerifyOptions extends AnchorOptions, PersonOptions, ReferenceOptions, MigrationOptions {
   /**
    * The kernel to replay with, e.g. `await loadKernel()` from `@mowaos/kernel`.
    * Required in browsers. In Node, defaults to `wasmPath` or the bundled kernel.
@@ -103,8 +111,8 @@ export interface SessionVerificationResult {
 
 export interface VerifyReport {
   /**
-   * Overall verdict: integrity passed, no anchor or person signature failed, and every
-   * requirement is met.
+   * Overall verdict: integrity passed, no anchor, person signature or migration approval
+   * failed, and every requirement is met.
    */
   ok: boolean;
   /** Integrity only (replay and independent hashing): what `ok` meant before 0.7.0. */
@@ -115,6 +123,8 @@ export interface VerifyReport {
   people: PersonReport;
   /** Reserved context references and fact signatures (docs/context-refs.md, since 0.13). */
   references: ReferenceReport;
+  /** Migration approvals (docs/migration.md, section 4.5; since 0.15). */
+  migrations: MigrationReport;
   bundleFormat: string | null;
   /** Information only since 0.13: steps are accepted by record format, not by kernel version. */
   bundleKernelVersion: string | null;

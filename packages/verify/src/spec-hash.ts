@@ -191,3 +191,31 @@ export function resultHashOf(commit: {
     commit.expectedSessionVersion,
   ]);
 }
+
+// ---- Migrations (since 0.15, format draft.3; migration.md, section 4) --------------
+
+/** `mappingHash`: the SHA-256 of the mapping's canonical JSON, exactly as supplied (hashing-spec.md, section 4.8). */
+export function mappingHashOf(mapping: unknown): string {
+  return sha256Hex(mapping);
+}
+
+/** What a person signs to approve one migration (migration.md, section 4.3). */
+export function migrationSignatureContent(m: {
+  event: Record<string, unknown>;
+  mappingHash: string;
+  sessionId: string;
+  prevResultHash: string | null;
+}): Record<string, unknown> {
+  return {
+    type: "mowa.migration-signature/1",
+    eventHash: sha256Hex(withEventDefaults(m.event)),
+    mappingHash: m.mappingHash,
+    prevResultHash: m.prevResultHash,
+    sessionId: m.sessionId,
+  };
+}
+
+/** One leaf of an operator batch: a case, at the result hash of its latest step (migration.md, section 4.4). */
+export function migrationLeafContent(sessionId: string, prevResultHash: string): Record<string, unknown> {
+  return { type: "mowa.migration-leaf/1", sessionId, prevResultHash };
+}

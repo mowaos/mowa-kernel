@@ -5,9 +5,12 @@ import { trustedKey, type TrustedKey } from "./anchor.js";
 import { systemKey, type SystemKey } from "./context-refs.js";
 import { refuseLoneComponents } from "./keys.js";
 import { personKey, type PersonKey } from "./person.js";
+import { LARGE_BATCH, operatorKey, type OperatorKey } from "./migration-approval.js";
 import { formatReport } from "./format.js";
 import {
   parseDuration,
+  parseOperatorsFile,
+  parseOperatorsSpec,
   parsePeopleFile,
   parsePeopleSpec,
   parseSystemsFile,
@@ -38,6 +41,9 @@ function usage(): void {
       "  --systems <file>            Trust the keys listed in a file, one <source>=<key> per line",
       "  --require-fact-signatures   Fail unless every fact from a source in --systems is signed by it",
       "  --require-references        Fail, not flag, a SYSTEM step without mowa.policy or mowa.trigger",
+      "  --operators <id>=<key>      Trust an operator's key, for migration batches; repeatable",
+      "  --operators <file>          Trust the keys listed in a file, one <id>=<key> per line",
+      "  --require-migration-approval  Fail unless every migration step is approved by a trusted key",
       "  --wasm <path>               Path to a custom mowa_wasm.js module",
       "  --json                      Print machine-readable JSON verification report",
       "  -h, --help                  Show this help message",
@@ -234,6 +240,14 @@ function systemsEntries(value: string): [string, string][] {
   }
 }
 
+function operatorsEntries(value: string): [string, string][] {
+  try {
+    return existsSync(value) ? parseOperatorsFile(readFileSync(value, "utf8")) : [parseOperatorsSpec(value)];
+  } catch (err) {
+    bail((err as Error).message);
+  }
+}
+
 function duration(value: string): number {
   try {
     return parseDuration(value);
@@ -257,6 +271,8 @@ async function main(): Promise<void> {
   const systemsSpecs: [string, string][] = [];
   let requireFactSignatures = false;
   let requireReferences = false;
+  const operatorsSpecs: [string, string][] = [];
+  let requireMigrationApproval = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -289,6 +305,10 @@ async function main(): Promise<void> {
       requireFactSignatures = true;
     } else if (arg === "--require-references") {
       requireReferences = true;
+    } else if (arg === "--operators") {
+      operatorsSpecs.push(...operatorsEntries(value()));
+    } else if (arg === "--require-migration-approval") {
+      requireMigrationApproval = true;
     } else if (arg === "--require-anchor" || arg === "--require-anchor=any") {
       requireAnchor = "any";
     } else if (arg === "--require-anchor=final") {
@@ -343,10 +363,23 @@ async function main(): Promise<void> {
   }
   if (requireFactSignatures && systems.length === 0) bail("--require-fact-signatures needs --systems.");
 
+  const operators: OperatorKey[] = [];
+  for (const [operatorId, key] of operatorsSpecs) {
+    try {
+      operators.push(await operatorKey(operatorId, key));
+    } catch (err) {
+      bail(err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (requireMigrationApproval && operators.length === 0 && people.length === 0) {
+    bail("--require-migration-approval needs --operators or --people.");
+  }
+
   try {
     refuseLoneComponents(trust.map((k) => ({ ...k, name: k.origin })));
     refuseLoneComponents(people.map((k) => ({ ...k, name: k.actorId })));
     refuseLoneComponents(systems.map((k) => ({ ...k, name: k.source })));
+    refuseLoneComponents(operators.map((k) => ({ ...k, name: k.operatorId })));
   } catch (err) {
     bail(err instanceof Error ? err.message : String(err));
   }
@@ -375,7 +408,13 @@ async function main(): Promise<void> {
     systems,
     requireFactSignatures,
     requireReferences,
+    operators,
+    requireMigrationApproval,
   });
+
+  for (const hash of report.migrations.largeBatches) {
+    console.error(`warning: migration batch ${hash.slice(0, 12)}… approves more than ${LARGE_BATCH} cases; its inclusion paths are long.`);
+  }
 
   if (jsonOut) {
     console.log(JSON.stringify(report, null, 2));

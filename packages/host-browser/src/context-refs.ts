@@ -102,8 +102,21 @@ export function contextRefProblem(name: string, value: string): string | null {
       return HEX64.test(value) ? null : "expected a keyId: 64 lowercase hex";
     case "mowa.personSig":
       return BASE64.test(value) ? null : "expected base64 with padding";
-    case "mowa.migration":
-      return "reserved for a later release";
+    case "mowa.migration": {
+      const f = exactFields(value, ["batch", "leaf", "path"]);
+      const path = f ? (f.path === "" ? [] : f.path!.split(".")) : [];
+      if (
+        f &&
+        HEX64.test(f.batch!) &&
+        SEQ.test(f.leaf!) &&
+        Number.isSafeInteger(Number(f.leaf)) &&
+        path.length <= 64 &&
+        path.every((h) => HEX64.test(h))
+      ) {
+        return null;
+      }
+      return "expected batch=<64 hex>;leaf=<index>;path=<64 hex>.<64 hex>… (empty for a batch of one)";
+    }
     default:
       return "not a reserved name (context-refs.md, section 1)";
   }

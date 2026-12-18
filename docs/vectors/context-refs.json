@@ -195,9 +195,49 @@
     },
     {
       "name": "mowa.migration",
-      "value": "anything",
+      "value": "batch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;leaf=0;path=",
+      "valid": true,
+      "note": "a batch of one: empty path"
+    },
+    {
+      "name": "mowa.migration",
+      "value": "batch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;leaf=2;path=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "valid": true
+    },
+    {
+      "name": "mowa.migration",
+      "value": "batch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;leaf=02;path=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "valid": false,
-      "note": "reserved for a later release"
+      "note": "leaf index with a leading zero"
+    },
+    {
+      "name": "mowa.migration",
+      "value": "batch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;leaf=1",
+      "valid": false,
+      "note": "path is required, even when empty"
+    },
+    {
+      "name": "mowa.migration",
+      "value": "leaf=1;batch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;path=",
+      "valid": false,
+      "note": "fields in order"
+    },
+    {
+      "name": "mowa.migration",
+      "value": "batch=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA;leaf=0;path=",
+      "valid": false,
+      "note": "lowercase hex"
+    },
+    {
+      "name": "mowa.migration",
+      "value": "batch=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;leaf=1;path=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.",
+      "valid": false,
+      "note": "no empty path element"
+    },
+    {
+      "name": "mowa.migration",
+      "value": "anything",
+      "valid": false
     },
     {
       "name": "mowa.other",

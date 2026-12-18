@@ -84,7 +84,35 @@ export function formatReport(report: VerifyReport): FormattedReport {
   }
   formatPeople(report, stdout, stderr);
   formatReferences(report, stdout, stderr);
+  formatMigrations(report, stdout, stderr);
   return { stdout, stderr };
+}
+
+/** The migration-approval lines (docs/migration.md, section 4.5), when the bundle has a migration step. */
+function formatMigrations(report: VerifyReport, stdout: string[], stderr: string[]): void {
+  const m = report.migrations;
+  if (!m || m.verdict === "NONE") return;
+  const required = m.required ? " (required)" : "";
+  const out = m.ok ? stdout : stderr;
+  const label = m.verdict === "APPROVED" ? "MIGRATIONS APPROVED" : m.verdict === "UNAPPROVED" ? "MIGRATIONS NOT APPROVED" : "MIGRATIONS FAIL";
+  const byPerson = m.steps.filter((s) => s.approval === "person" && s.result === "OK").length;
+  out.push(
+    m.verdict === "APPROVED"
+      ? `${label}${required}: ${m.steps.length} migration step(s), each approved by a trusted key` +
+          (byPerson ? ` (${byPerson} by a person, ${m.steps.length - byPerson} by operator batch)` : " by operator batch") +
+          "."
+      : `${label}${required}: ${m.reason ?? ""}`
+  );
+  for (const b of m.batches) {
+    out.push(
+      `  batch ${b.hash.slice(0, 12)}… by ${b.operatorId ?? "?"}: ${b.result}, ${b.size ?? "?"} case(s) approved, ${b.cases.length} in this bundle` +
+        (b.notAfter !== null ? `, not after ${iso(b.notAfter)}` : "") +
+        "."
+    );
+  }
+  for (const s of m.steps) {
+    if (s.result !== "OK") out.push(`  - ${s.sessionId} step ${s.version ?? "?"} by ${s.actorId || "?"}: ${s.result}${s.reason ? `: ${s.reason}` : ""}`);
+  }
 }
 
 /** The reserved context-reference lines (docs/context-refs.md, section 8), when there is anything to say. */

@@ -30,8 +30,19 @@ draft.2 for the same inputs. The flow, facts and decision hashes, ids and dedup 
   the 0.14.0 reference kernel. The top-level set is draft.3, with 34 new conformance
   cases covering each migration check and its order.
 
-Not yet: the verifier does not replay or check migration steps, and the host has no
-migration call. Both follow before 0.15.
+- `@mowaos/verify` replays migration steps (`call: "migrate"`) from both flows and the
+  mapping in the bundle's `mappings`, by the kernel and by the pure-JS hasher, and checks
+  each step's approval (migration.md, section 4.5): a person's signature over
+  `mowa.migration-signature/1`, or an operator's signed batch in `migrationBatches`,
+  named by `mowa.migration` and proven by an inclusion path. New report section
+  `migrations` (`APPROVED`, `UNAPPROVED`, `FAIL`, or `NONE`), with each batch once. CLI:
+  `--operators <id>=<key> | <file>` and `--require-migration-approval`; a warning above
+  10,000 cases in one batch. `mowa.migration` has its grammar (context-refs.md,
+  section 9) in the verifier and the browser host.
+- `spec-hash.ts`: `mappingHashOf`, `migrationSignatureContent`, `migrationLeafContent`.
+
+Not yet: the host has no migration call, and `mowa-mcp verify` has no `--operators`.
+Both follow before 0.15.
 
 ### Changed
 
