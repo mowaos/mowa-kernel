@@ -5,7 +5,8 @@
 //!   advanceJson   request = { session, event, flow, facts, ctx }
 //!   loadFlowJson  request = FlowDefinition JSON
 //!                 response = { status: "OK", flowHandle, flowHash } | { status: "FLOW_INVALID", errors }
-//!   dedupKeyJson  request = { op: "START" | "ADVANCE", sessionId, event }
+//!   migrateJson   request = { session, event, oldFlow, newFlow, mapping, ctx } (format draft.3)
+//!   dedupKeyJson  request = { op: "START" | "ADVANCE" | "MIGRATE", sessionId, event }
 //!                 response = { status: "OK", dedupKey } | { status: "BAD_REQUEST", reason }
 //!   kernelVersion response = string (e.g. "0.13.0")
 //!   recordFormat  response = string (e.g. "mowa.record/1-draft.1")
@@ -13,7 +14,11 @@
 //! An event whose `type`, `actor.type` or `actor.id` breaks the identifier rule is
 //! refused as { status: "BAD_REQUEST", reason: "BAD_IDENTIFIER", field, value }.
 //!
-//! In `startJson` and `advanceJson`, the `flow` field can be EITHER:
+//! `migrateJson` refuses as BAD_REQUEST an event whose type is not `mowa.migrate`, a
+//! malformed mapping (migration.md, section 3), and a request with a key twice.
+//!
+//! In `startJson` and `advanceJson`, the `flow` field (and in `migrateJson`, `oldFlow`
+//! and `newFlow`) can be EITHER:
 //!   1. A full `FlowDefinition` JSON object, OR
 //!   2. A cached `flowHandle` string returned by `loadFlowJson`.
 //!
@@ -25,8 +30,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use mowa_core::{
-    advance, advance_dedup_key, start, start_dedup_key, AdvanceInput, CanonicalEvent, Commit,
-    DecisionContext, DecisionFacts, KernelError, StartInput, WorkflowSession,
+    advance, advance_dedup_key, migrate, migrate_dedup_key, start, start_dedup_key, AdvanceInput,
+    CanonicalEvent, Commit, DecisionContext, DecisionFacts, KernelError, MigrateInput,
+    MigrationMapping, StartInput, WorkflowSession,
 };
 use mowa_flow::{FlowDefinition, FlowError, ValidatedFlow};
 use serde::{Deserialize, Serialize};
@@ -74,10 +80,22 @@ struct StartRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MigrateRequest {
+    session: WorkflowSession,
+    event: CanonicalEvent,
+    old_flow: FlowInput,
+    new_flow: FlowInput,
+    mapping: MigrationMapping,
+    ctx: DecisionContext,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum DedupOp {
     Start,
     Advance,
+    Migrate,
 }
 
 #[derive(Deserialize)]
@@ -267,7 +285,13 @@ pub fn load_flow_json_impl(input: &str) -> String {
 /// section 2.4). A session of another format is left to the kernel's format check, so
 /// it gets `UNSUPPORTED_FORMAT`, not `BAD_REQUEST`.
 fn session_fields_checked(session: &WorkflowSession) -> Result<(), Response> {
-    if session.format == mowa_core::RECORD_FORMAT && session.state_entered_at.is_none() {
+    session_fields_checked_for(session, &[mowa_core::RECORD_FORMAT])
+}
+
+/// As `session_fields_checked`, for the formats an operation reads: `migrate` also reads
+/// the previous format, whose sessions carry `stateEnteredAt` too.
+fn session_fields_checked_for(session: &WorkflowSession, formats: &[&str]) -> Result<(), Response> {
+    if formats.contains(&session.format.as_str()) && session.state_entered_at.is_none() {
         return Err(Response::bad_request(
             "missing field `stateEnteredAt` in a session of this format",
         ));
@@ -329,6 +353,57 @@ pub fn start_json_impl(input: &str) -> String {
     to_json(&response)
 }
 
+pub fn migrate_json_impl(input: &str) -> String {
+    let response = match serde_json::from_str::<MigrateRequest>(input) {
+        Err(e) => Response::bad_request(e),
+        Ok(req) => {
+            let checked = mowa_canon::reject_duplicate_keys(input)
+                .map_err(Response::bad_request)
+                .and_then(|()| event_identifiers_checked(&req.event))
+                .and_then(|()| {
+                    if req.event.event_type == mowa_core::MIGRATE_EVENT_TYPE {
+                        Ok(())
+                    } else {
+                        Err(Response::bad_request(format!(
+                            "a migration event must have type {}",
+                            mowa_core::MIGRATE_EVENT_TYPE
+                        )))
+                    }
+                })
+                .and_then(|()| match req.mapping.shape_problem() {
+                    None => Ok(()),
+                    Some(problem) => Err(Response::bad_request(problem)),
+                })
+                .and_then(|()| {
+                    session_fields_checked_for(
+                        &req.session,
+                        &[mowa_core::RECORD_FORMAT, mowa_core::PREVIOUS_FORMAT],
+                    )
+                });
+            match checked
+                .and_then(|()| resolve_flow(req.old_flow))
+                .and_then(|old| resolve_flow(req.new_flow).map(|new| (old, new)))
+            {
+                Err(resp) => resp,
+                Ok((old_flow, new_flow)) => match migrate(MigrateInput {
+                    session: &req.session,
+                    event: &req.event,
+                    old_flow: &old_flow,
+                    new_flow: &new_flow,
+                    mapping: &req.mapping,
+                    ctx: &req.ctx,
+                }) {
+                    Ok(commit) => Response::Ok {
+                        commit: Box::new(commit),
+                    },
+                    Err(error) => Response::KernelError { error },
+                },
+            }
+        }
+    };
+    to_json(&response)
+}
+
 pub fn dedup_key_json_impl(input: &str) -> String {
     let response = match serde_json::from_str::<DedupRequest>(input) {
         Err(e) => DedupResponse::BadRequest {
@@ -352,6 +427,7 @@ pub fn dedup_key_json_impl(input: &str) -> String {
                     dedup_key: match req.op {
                         DedupOp::Start => start_dedup_key(&req.session_id, &req.event),
                         DedupOp::Advance => advance_dedup_key(&req.session_id, &req.event),
+                        DedupOp::Migrate => migrate_dedup_key(&req.session_id, &req.event),
                     },
                     intent_hash,
                 },
@@ -374,6 +450,11 @@ pub fn advance_json(input: &str) -> String {
 #[wasm_bindgen(js_name = startJson)]
 pub fn start_json(input: &str) -> String {
     start_json_impl(input)
+}
+
+#[wasm_bindgen(js_name = migrateJson)]
+pub fn migrate_json(input: &str) -> String {
+    migrate_json_impl(input)
 }
 
 #[wasm_bindgen(js_name = dedupKeyJson)]

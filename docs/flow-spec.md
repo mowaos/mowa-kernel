@@ -5,10 +5,11 @@ that move a case between them (transitions), the conditions on those moves (guar
 and the actions to take on arrival (effects). The kernel runs flows; it never changes
 them.
 
-This document defines the flow format for kernel 0.14 (record format
-`mowa.record/1-draft.2`). Draft.2 adds integer facts (section 2.1) and three comparison
+This document defines the flow format for kernel 0.15 (record format
+`mowa.record/1-draft.3`). Draft.2 added integer facts (section 2.1) and three comparison
 guards (section 5.1); a flow that uses neither is the same document, with the same hash,
-as under draft.1. The key words MUST, MUST NOT,
+as under draft.1. Draft.3 changes nothing in flows: every flow has the same hash under
+draft.2 and draft.3. The key words MUST, MUST NOT,
 SHOULD and MAY are used as in RFC 2119.
 
 - Shape: [`schemas/flow.schema.json`](schemas/flow.schema.json) (JSON Schema 2020-12).

@@ -1,6 +1,6 @@
 {
-  "description": "Kernel conformance cases. Each case runs its steps in order against `flow` (with any `flowPatch` applied as a JSON merge patch, RFC 7386). An advance step uses the session from the case's last successful start or advance. Steps omit fields that equal `eventDefaults` and `ctxDefaults`; the event fields given replace the defaults one by one. For every OK step the runner also recomputes all hashes independently (hashing-spec.md). A step may give `sessionPatch`, a JSON merge patch applied to that session before the advance. A `BAD_REQUEST` step gives `reason`, and `field` and `value` where the interface reports them. `format` is the record format the vectors are for (hashing-spec.md, section 9): every OK step must record it. An OK step may give `stateEnteredAt`; the runner also checks every OK step against the rule of kernel-spec.md, section 4 (set on a change of state, kept otherwise). The draft.1 set is in `draft.1/`. See docs/kernel-spec.md.",
-  "format": "mowa.record/1-draft.2",
+  "description": "Kernel conformance cases. Each case runs its steps in order against `flow` (with any `flowPatch` applied as a JSON merge patch, RFC 7386). An advance step uses the session from the case's last successful start or advance. Steps omit fields that equal `eventDefaults` and `ctxDefaults`; the event fields given replace the defaults one by one. For every OK step the runner also recomputes all hashes independently (hashing-spec.md). A step may give `sessionPatch`, a JSON merge patch applied to that session before the advance. A `BAD_REQUEST` step gives `reason`, and `field` and `value` where the interface reports them. `format` is the record format the vectors are for (hashing-spec.md, section 9): every OK step must record it. An OK step may give `stateEnteredAt`; the runner also checks every OK step against the rule of kernel-spec.md, section 4 (set on a change of state, kept otherwise). The draft.1 and draft.2 sets are in `draft.1/` and `draft.2/`. See docs/kernel-spec.md. A `migrate` step (kernel-spec.md, section 12) moves the session from the case's current flow (with any `flowPatch`) to `flow` with `migrationFlowPatch` and then the step's `newFlowPatch` applied. Its mapping is `mowa.migration-mapping/1-draft` with `from.flowHash` and `to.flowHash` set to those two flows' hashes, then the step's `mapping` merged over it (so a step may override either hash or add a format). After an OK migrate, later steps of the case run on the new flow. `mappingRaw` gives the whole mapping instead. For every OK migrate the runner also checks the audit's `fromFlowHash` and `mappingHash`, an empty outbox, and that `stateEnteredAt` is kept.",
+  "format": "mowa.record/1-draft.3",
   "flow": {
     "id": "example.review",
     "version": "1",
@@ -255,6 +255,40 @@
     },
     "effectiveFrom": 1000,
     "effectiveTo": 100000
+  },
+  "migrationFlowPatch": {
+    "version": "2",
+    "description": "Conformance flow, version 2: adds an escalation state with an entry effect.",
+    "nodes": {
+      "escalated": {
+        "id": "escalated",
+        "type": "review",
+        "tier": "T2",
+        "onEnter": [
+          {
+            "kind": "escalate"
+          }
+        ],
+        "transitions": {
+          "release": {
+            "to": "submitted",
+            "allowedActors": [
+              "REVIEWER"
+            ]
+          }
+        }
+      },
+      "held": {
+        "transitions": {
+          "escalate": {
+            "to": "escalated",
+            "allowedActors": [
+              "REVIEWER"
+            ]
+          }
+        }
+      }
+    }
   },
   "eventDefaults": {
     "id": "evt-1",
@@ -1496,7 +1530,7 @@
             "code": "UNSUPPORTED_FORMAT",
             "error": {
               "session": "mowa.record/1-draft.0",
-              "kernel": "mowa.record/1-draft.2"
+              "kernel": "mowa.record/1-draft.3"
             }
           }
         }
@@ -2920,12 +2954,1485 @@
             "code": "UNSUPPORTED_FORMAT",
             "error": {
               "session": "mowa.record/1-draft.1",
-              "kernel": "mowa.record/1-draft.2"
+              "kernel": "mowa.record/1-draft.3"
             }
           },
           "sessionPatch": {
             "format": "mowa.record/1-draft.1",
             "stateEnteredAt": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance refuses a draft.2 session: only migrate reads the previous format",
+      "spec": "kernel-spec.md#4-advance",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "remind"
+          },
+          "sessionPatch": {
+            "format": "mowa.record/1-draft.2"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "UNSUPPORTED_FORMAT",
+            "error": {
+              "session": "mowa.record/1-draft.2",
+              "kernel": "mowa.record/1-draft.3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate moves an open case to the new flow version, as a chained step",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 1,
+            "fromState": "submitted",
+            "outbox": [],
+            "stateEnteredAt": 2000
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "withdraw",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 4000
+          },
+          "expect": {
+            "status": "OK",
+            "state": "withdrawn",
+            "version": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate into another state keeps stateEnteredAt and sends no entry effects",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "escalated"
+            }
+          },
+          "expect": {
+            "status": "OK",
+            "state": "escalated",
+            "version": 1,
+            "fromState": "submitted",
+            "outbox": [],
+            "stateEnteredAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "name": "a time guard keeps counting from before the migration",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 1,
+            "fromState": "submitted",
+            "outbox": [],
+            "stateEnteredAt": 2000
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "check_age"
+          },
+          "ctx": {
+            "asOf": 7001
+          },
+          "expect": {
+            "status": "OK",
+            "state": "held",
+            "version": 2,
+            "guardFailed": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate moves a draft.2 session to draft.3",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "from": {
+              "format": "mowa.record/1-draft.2"
+            },
+            "to": {
+              "format": "mowa.record/1-draft.3"
+            },
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "sessionPatch": {
+            "format": "mowa.record/1-draft.2"
+          },
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 1,
+            "fromState": "submitted",
+            "outbox": [],
+            "stateEnteredAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate takes a session of this format only, or the one before",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "sessionPatch": {
+            "format": "mowa.record/1-draft.1"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "UNSUPPORTED_FORMAT",
+            "error": {
+              "session": "mowa.record/1-draft.1",
+              "kernel": "mowa.record/1-draft.3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an agent never migrates",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "AI",
+              "id": "agent-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MIGRATION_ACTOR",
+            "error": {
+              "actor": "AI"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the host acting on its own never migrates, before any later check",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "caseId": "case-other"
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "newFlowPatch": {
+            "status": "DRAFT"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MIGRATION_ACTOR",
+            "error": {
+              "actor": "SYSTEM"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a new flow that is not active",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "newFlowPatch": {
+            "status": "DEPRECATED"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "FLOW_NOT_ACTIVE",
+            "error": {
+              "flowId": "example.review",
+              "version": "2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses an old flow in draft",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "flowPatch": {
+            "status": "DRAFT"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "FLOW_NOT_ACTIVE",
+            "error": {
+              "flowId": "example.review",
+              "version": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate allows a deprecated old flow",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "flowPatch": {
+            "status": "DEPRECATED"
+          },
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 1,
+            "fromState": "submitted",
+            "outbox": [],
+            "stateEnteredAt": 2000
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a time outside the new flow's effective window",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "newFlowPatch": {
+            "effectiveFrom": 5000
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "OUTSIDE_EFFECTIVE_WINDOW",
+            "error": {
+              "asOf": 3000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate needs a new version of the same workflow",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "newFlowPatch": {
+            "version": "1"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "WORKFLOW_MISMATCH",
+            "error": {
+              "session": "example.review@1",
+              "flow": "example.review@1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses another workflow id",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "newFlowPatch": {
+            "id": "example.other"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "WORKFLOW_MISMATCH",
+            "error": {
+              "session": "example.review@1",
+              "flow": "example.other@2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses an old flow the session is not pinned to",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "flowPatch": {
+            "description": "edited"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "FLOW_HASH_MISMATCH"
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a mapping from another flow",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "from": {
+              "flowHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MAPPING_MISMATCH",
+            "error": {
+              "field": "from.flowHash"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a mapping to another flow",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "to": {
+              "flowHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MAPPING_MISMATCH",
+            "error": {
+              "field": "to.flowHash"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a mapping from another format",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "from": {
+              "format": "mowa.record/1-draft.2"
+            },
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MAPPING_MISMATCH",
+            "error": {
+              "field": "from.format"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a mapping to another format",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "to": {
+              "format": "mowa.record/1-draft.2"
+            },
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MAPPING_MISMATCH",
+            "error": {
+              "field": "to.format"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a mapping key that is a terminal state",
+      "spec": "migration.md#3-the-mapping",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "approved": "submitted",
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MAPPING_INVALID",
+            "error": {
+              "state": "approved"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a mapping key that is not a state, before the case check",
+      "spec": "migration.md#3-the-mapping",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            },
+            "caseId": "case-other"
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "ghost": "submitted",
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MAPPING_INVALID",
+            "error": {
+              "state": "ghost"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses an event for another case",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            },
+            "caseId": "case-other"
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "CASE_MISMATCH",
+            "error": {
+              "sessionCase": "case-1",
+              "eventCase": "case-other"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a time before the last step",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 1500
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "TIME_REGRESSED",
+            "error": {
+              "asOf": 1500,
+              "sessionUpdatedAt": 2000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a session in a state the old flow lacks",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "sessionPatch": {
+            "state": "ghost"
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "UNKNOWN_STATE",
+            "error": {
+              "state": "ghost"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate never moves a closed case",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "advance",
+          "event": {
+            "type": "withdraw"
+          },
+          "expect": {
+            "status": "OK",
+            "state": "withdrawn",
+            "version": 1
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "SESSION_TERMINAL",
+            "error": {
+              "state": "withdrawn"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a case whose state is not mapped",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "held": "held"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "STATE_NOT_MAPPED",
+            "error": {
+              "state": "submitted"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate refuses a target the new flow lacks",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "nowhere"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MIGRATION_TARGET",
+            "error": {
+              "state": "nowhere",
+              "reason": "missing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate never moves a case into a terminal state",
+      "spec": "migration.md#2-rules",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "approved"
+            }
+          },
+          "expect": {
+            "status": "KERNEL_ERROR",
+            "code": "MIGRATION_TARGET",
+            "error": {
+              "state": "approved",
+              "reason": "terminal"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a migration event must have type mowa.migrate",
+      "spec": "kernel-spec.md#12-migrate-planned-for-015-format-draft3",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "approve",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "a migration event must have type mowa.migrate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mapping with another type is a bad request",
+      "spec": "migration.md#3-the-mapping",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "type": "mowa.migration-mapping/2",
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "mapping type must be mowa.migration-mapping/1-draft"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mapping with no states is a bad request",
+      "spec": "migration.md#3-the-mapping",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "mappingRaw": {
+            "type": "mowa.migration-mapping/1-draft",
+            "from": {
+              "flowHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "to": {
+              "flowHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "states": {}
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "mapping states must not be empty"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mapping from a flow to itself is a bad request",
+      "spec": "migration.md#3-the-mapping",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "mappingRaw": {
+            "type": "mowa.migration-mapping/1-draft",
+            "from": {
+              "flowHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "to": {
+              "flowHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "BAD_REQUEST",
+            "reason": "mapping from.flowHash and to.flowHash must differ"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a mapping with a null format is a bad request",
+      "spec": "migration.md#3-the-mapping",
+      "steps": [
+        {
+          "call": "start",
+          "sessionId": "S1",
+          "expect": {
+            "status": "OK",
+            "state": "submitted",
+            "version": 0
+          }
+        },
+        {
+          "call": "migrate",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "ctx": {
+            "asOf": 3000
+          },
+          "mapping": {
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "mappingRaw": {
+            "type": "mowa.migration-mapping/1-draft",
+            "from": {
+              "flowHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "format": null
+            },
+            "to": {
+              "flowHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "states": {
+              "submitted": "submitted"
+            }
+          },
+          "expect": {
+            "status": "BAD_REQUEST"
+          }
+        }
+      ]
+    },
+    {
+      "name": "the migration dedup key uses op migrate",
+      "spec": "kernel-spec.md#7-duplicate-requests",
+      "steps": [
+        {
+          "call": "dedupKey",
+          "op": "MIGRATE",
+          "sessionId": "S1",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          }
+        },
+        {
+          "call": "dedupKey",
+          "op": "ADVANCE",
+          "sessionId": "S1",
+          "event": {
+            "type": "mowa.migrate",
+            "actor": {
+              "type": "REVIEWER",
+              "id": "reviewer-1"
+            }
+          },
+          "expect": {
+            "dedupKeyDiffersFromStep": 0,
+            "intentHashEqualsStep": 0
           }
         }
       ]

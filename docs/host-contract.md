@@ -33,7 +33,7 @@ JSON response.
 | `advanceJson` | `{session, event, flow, facts?, ctx}` | `{status: "OK", commit}` |
 | `dedupKeyJson` | `{op: "START" \| "ADVANCE", sessionId, event}` | `{status: "OK", dedupKey, intentHash}` |
 | `kernelVersion` | (none) | The version as a plain string, e.g. `"0.14.0"` |
-| `recordFormat` | (none) | The record format this kernel writes, as a plain string, e.g. `"mowa.record/1-draft.2"` (since 0.13) |
+| `recordFormat` | (none) | The record format this kernel writes, as a plain string, e.g. `"mowa.record/1-draft.3"` (since 0.13) |
 
 Request and response objects follow kernel-spec.md (events, context, facts, sessions,
 commits) and reject unknown fields.
@@ -263,7 +263,15 @@ recorded step of its own, planned for 0.15 ([migration.md](migration.md), sectio
 a draft.3 kernel's `migrate` moves a draft.2 session to draft.3 and a new flow in one
 step. Until then a case finishes on the format it started under.
 
-**In practice, from 0.14.** `@mowaos/kernel` ships the latest draft.1 kernel next to
+**In practice, from 0.15.** `@mowaos/kernel` ships the latest draft.2 kernel (0.14.2)
+and the latest draft.1 kernel (0.13.1) next to its own draft.3 kernel, each checked
+against a SHA-256 pinned in the package; `loadKernels()` returns all three, newest
+first. Only the draft.3 kernel has `migrateJson`. A host with open draft.2 sessions
+either keeps advancing them on the draft.2 kernel or moves them to draft.3 and a new
+flow version with `migrate`. Draft.1 sessions can't be migrated: they finish on the
+draft.1 kernel.
+
+**From 0.14.** `@mowaos/kernel` ships the latest draft.1 kernel next to
 its own draft.2 kernel, each checked against a SHA-256 pinned in the package.
 `loadKernels()` returns one kernel per format, newest first; `loadKernel()` still
 returns the newest only, for hosts with no older sessions. A host that upgrades to 0.14

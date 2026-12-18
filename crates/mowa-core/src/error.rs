@@ -13,7 +13,8 @@ use serde::Serialize;
     rename_all_fields = "camelCase"
 )]
 pub enum KernelError {
-    /// `advance` only: the session was started under another record format.
+    /// `advance`: the session was started under another record format. `migrate`: the
+    /// session is neither of this kernel's format nor the one before it.
     UnsupportedFormat {
         session: String,
         kernel: String,
@@ -83,6 +84,28 @@ pub enum KernelError {
     },
     MissingRequiredFact {
         fact: String,
+    },
+    /// `migrate` only: an `AI` or `SYSTEM` actor tried to migrate (format draft.3).
+    MigrationActor {
+        actor: String,
+    },
+    /// `migrate` only: the mapping names other flows or formats than the session and the
+    /// flows given. `field` names the first that differs.
+    MappingMismatch {
+        field: String,
+    },
+    /// `migrate` only: a mapping key is not a non-terminal state of the old flow.
+    MappingInvalid {
+        state: String,
+    },
+    /// `migrate` only: the session's state is not in the mapping.
+    StateNotMapped {
+        state: String,
+    },
+    /// `migrate` only: the target state is `missing` from the new flow or `terminal`.
+    MigrationTarget {
+        state: String,
+        reason: String,
     },
     VersionOverflow,
     Serialization {

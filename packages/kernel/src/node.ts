@@ -19,6 +19,7 @@ function bind(mod: MowaKernel): MowaKernel {
     startJson: mod.startJson,
     advanceJson: mod.advanceJson,
     dedupKeyJson: mod.dedupKeyJson,
+    ...(mod.migrateJson ? { migrateJson: mod.migrateJson } : {}),
     kernelVersion: mod.kernelVersion,
     recordFormat: mod.recordFormat,
   });

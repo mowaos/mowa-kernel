@@ -13,8 +13,9 @@ successful step of [`docs/vectors/kernel-conformance.json`](vectors/kernel-confo
 The flow format and the kernel's behaviour are specified in [flow-spec.md](flow-spec.md)
 and [kernel-spec.md](kernel-spec.md).
 
-Applies to record format `mowa.record/1-draft.2` (kernel 0.14). Where draft.1
-(kernel 0.13) differs, the difference is stated; section 9.1 lists them. Any change to a formula
+Applies to record format `mowa.record/1-draft.3` (kernel 0.15). Where draft.1
+(kernel 0.13) or draft.2 (kernel 0.14) differs, the difference is stated; section 9.1
+lists them. Any change to a formula
 in this document is a new record format (section 9), never a change within one.
 
 ## 1. Notation
@@ -152,7 +153,7 @@ dedupKey     = H({op, sessionId, caseId, idempotencyKey})
 - `fromVersion` is the session version the step was applied to, as a decimal string,
   or `null` for `start`.
 - `index` is the effect's position in the outbox, as a decimal string.
-- `op` is `"start"` or `"advance"` (lowercase). The host can compute `dedupKey` before
+- `op` is `"start"`, `"advance"` or, since draft.3, `"migrate"` (lowercase). The host can compute `dedupKey` before
   calling the kernel.
 
 ### 4.7 Result hash
@@ -178,10 +179,10 @@ record, as `commit.kernelVersion` (kernel-spec.md, section 8), outside every has
 release that changes no decision changes no hash. (Up to 0.12.0 the audit record held
 `kernelVersion`, so every release changed every `resultHash`.)
 
-### 4.8 Migration (planned for draft.3)
+### 4.8 Migration (draft.3)
 
-**Draft, not implemented** (kernel-spec.md, section 12; migration.md, section 4). Under
-draft.3 the formulas of sections 4.1–4.7 are unchanged, and:
+Since 0.15 (kernel-spec.md, section 12; migration.md, section 4). Under draft.3 the
+formulas of sections 4.1–4.7 are unchanged, and:
 
 - **The audit record** of every step gains two fields, `fromFlowHash` and `mappingHash`:
   64 lowercase hex on a migration step, `null` on `start` and `advance`. `resultHash`
@@ -236,11 +237,13 @@ the decision followed from its inputs.
 ## 7. Worked example
 
 [`docs/vectors/basic-approval.json`](vectors/basic-approval.json) contains a complete
-example (the draft.1 version is in [`docs/vectors/draft.1/`](vectors/draft.1/basic-approval.json)): a three-node flow, a `start`, and an `advance` that supplies one declared fact
+example (earlier formats' versions are in [`docs/vectors/draft.1/`](vectors/draft.1/basic-approval.json) and [`docs/vectors/draft.2/`](vectors/draft.2/basic-approval.json)): a three-node flow, a `start`, and an `advance` that supplies one declared fact
 (`check:screening = PASS`) and one undeclared fact (`other:ignored`), which is dropped.
 Selected values from the `advance` commit. Every release that writes the format gives
 the same values. Between draft.1 and draft.2 only `resultHash` and `prevResultHash`
-differ: the session gains `stateEnteredAt` and both records name the new format.
+differ: the session gains `stateEnteredAt` and both records name the new format. The
+same holds between draft.2 and draft.3, where the audit records gain `fromFlowHash` and
+`mappingHash`, both `null`.
 
 | Value | Result |
 | --- | --- |
@@ -250,6 +253,8 @@ differ: the session gains `stateEnteredAt` and both records name the new format.
 | `transitionId` | `tr_c5b6503a2a15d6660016a3fd6310fc52` |
 | `outbox[0].id` | `04b21541a7a888837f56a882c01cd45b` |
 | `dedupKey` | `f289372b7b72bd4a59aa7e85d5c96566e7b5b49c781c2a1122decbb8a4970452` |
+| `resultHash`, draft.3 | `95e05caf45083ce529cbd2ce7499c4ec9e8241d9102f3eefbd2e8595ed581ed9` |
+| `prevResultHash` (= start's `resultHash`), draft.3 | `6db287d5ebba98724b6fee14ec1a496b6bc013efb23cbc2ee5e9d3606955fc9f` |
 | `resultHash`, draft.2 | `0edcdac3b9d462776efae34c94a9372fc05820d2b997d789c28007417c60e10d` |
 | `prevResultHash` (= start's `resultHash`), draft.2 | `370af8de3f4a2649169d56420ce9bac563c8c357200786c0a9fe191c061fb0e5` |
 | `resultHash`, draft.1 | `5ddd0e3f1bc2e03e00ef504d02a2e2536cf663542f3555ded5a114ce2d887e62` |
@@ -269,8 +274,7 @@ publishes the binary's SHA-256 in `SHA256SUMS`.
 
 Every session and every audit record names its **record format** in a `format` field,
 with the same value. A session keeps the format it started with for its whole life, as
-it keeps its flow hash, until a recorded migration moves it (planned for draft.3,
-section 4.8).
+it keeps its flow hash, until a recorded migration moves it (draft.3, section 4.8).
 
 A format fixes everything that decides what the kernel computes: the formulas of this
 document, canonical JSON (section 2), the serialisation rules (section 3), the
@@ -281,8 +285,8 @@ any of them is a new format, never a change within one.
 | --- | --- | --- |
 | (none) | 0.5.0 to 0.12.0 | Before formats. The audit record held `kernelVersion`; replay needs that exact release |
 | `mowa.record/1-draft.1` | 0.13 | Draft, replaced by draft.2. Open sessions finish on the latest 0.13 release (section 9.3) |
-| `mowa.record/1-draft.2` | 0.14 | Draft. May be replaced before 1.0 |
-| `mowa.record/1-draft.3` | 0.15 (planned) | Draft, not released. Adds migration (section 4.8) |
+| `mowa.record/1-draft.2` | 0.14 | Draft, replaced by draft.3. Open sessions finish on the latest 0.14 release, or move to draft.3 by a migration |
+| `mowa.record/1-draft.3` | 0.15 | Draft. Adds migration (section 4.8). May be replaced before 1.0 |
 | `mowa.record/1` | 1.0 | Frozen at 1.0 |
 
 Draft.2 differs from draft.1 in three ways, and in nothing else:
@@ -293,7 +297,7 @@ Draft.2 differs from draft.1 in three ways, and in nothing else:
 - a guard may use `fact_compare`, `asof_compare` and `state_age`, which add the errors
   `INVALID_FACT_VALUE` and `GUARD_OVERFLOW` (kernel-spec.md, section 9).
 
-Draft.3, as planned, differs from draft.2 in these ways, and in nothing else:
+Draft.3 differs from draft.2 in these ways, and in nothing else:
 
 - the audit record has `fromFlowHash` and `mappingHash` on every step (section 4.8);
 - the operation `migrate` (kernel-spec.md, section 12), with its error codes;

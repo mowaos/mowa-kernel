@@ -13,7 +13,7 @@
       "release": "0.14.0",
       "package": "@mowaos/kernel",
       "wasmSha256": "7a7543e1edb88e298e189ca423f8507f39c5d0b6b277438ab3ad2aa4d7bc1f47",
-      "vectors": "docs/vectors"
+      "vectors": "docs/vectors/draft.2"
     }
   ]
 }

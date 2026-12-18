@@ -85,13 +85,26 @@ function checkBadRequest(label, out, expect) {
   }
 }
 
+// A migrate step's mapping (the vectors' description): the two flows' hashes, then the
+// step's own fields merged over them; or the step's whole `mappingRaw`.
+function mappingFor(step, oldFlow, newFlow) {
+  if (step.mappingRaw) return step.mappingRaw;
+  return mergePatch(
+    { type: "mowa.migration-mapping/1-draft", from: { flowHash: H(flowContent(oldFlow)) }, to: { flowHash: H(flowContent(newFlow)) } },
+    step.mapping ?? {}
+  );
+}
+
 for (const c of conformance.cases) {
   test(`kernel: ${c.name}`, () => {
     let session = null;
+    let caseFlow = conformance.flow; // the flow the case is on; a migrate moves it
     const results = [];
     c.steps.forEach((step, i) => {
       const label = `${c.name} [step ${i}]`;
-      const flow = mergePatch(conformance.flow, step.flowPatch ?? {});
+      const flow = mergePatch(caseFlow, step.flowPatch ?? {});
+      const newFlow = step.call === "migrate" ? mergePatch(mergePatch(conformance.flow, conformance.migrationFlowPatch ?? {}), step.newFlowPatch ?? {}) : null;
+      const mapping = step.call === "migrate" ? mappingFor(step, flow, newFlow) : null;
       const event = { ...conformance.eventDefaults, ...(step.event ?? {}) };
       const ctx = { ...conformance.ctxDefaults, ...(step.ctx ?? {}) };
       const facts = step.facts ?? { facts: {} };
@@ -105,7 +118,7 @@ for (const c of conformance.cases) {
           results.push(out);
           return;
         }
-        const op = step.op === "START" ? "start" : "advance";
+        const op = step.op.toLowerCase();
         assert.equal(out.dedupKey, H({ op, sessionId: step.sessionId, caseId: event.caseId, idempotencyKey: event.idempotencyKey }), `${label} dedupKey formula`);
         const intent = H({ actor: event.actor, caseId: event.caseId, effectiveAt: event.effectiveAt ?? null, payload: event.payload ?? {}, source: event.source, type: event.type });
         assert.equal(out.intentHash, intent, `${label} intentHash formula`);
@@ -117,10 +130,13 @@ for (const c of conformance.cases) {
         return;
       }
 
+      const prev = step.call === "start" ? null : mergePatch(session, step.sessionPatch ?? {});
       const out =
         step.call === "start"
           ? call(kernel.startJson, { sessionId: step.sessionId, event, flow, ctx })
-          : call(kernel.advanceJson, { session: mergePatch(session, step.sessionPatch ?? {}), event, flow, facts, ctx });
+          : step.call === "migrate"
+            ? call(kernel.migrateJson, { session: prev, event, oldFlow: flow, newFlow, mapping, ctx })
+            : call(kernel.advanceJson, { session: prev, event, flow, facts, ctx });
       results.push(out.commit?.audit ?? out);
       assert.equal(out.status, expect.status, `${label} status: ${JSON.stringify(out.error ?? out.reason ?? "")}`);
 
@@ -142,9 +158,21 @@ for (const c of conformance.cases) {
       if ("guardFailed" in expect) assert.equal(commit.audit.guardFailed, expect.guardFailed, `${label} guardFailed`);
       if ("stateEnteredAt" in expect) assert.equal(commit.newSession.stateEnteredAt, expect.stateEnteredAt, `${label} stateEnteredAt`);
       if (conformance.format !== "mowa.record/1-draft.1") {
-        // Independently: the rule of kernel-spec.md, section 4.
-        const prev = step.call === "start" ? null : mergePatch(session, step.sessionPatch ?? {});
-        assert.equal(commit.newSession.stateEnteredAt, expectedStateEnteredAt(prev, commit.newSession.state, ctx.asOf), `${label} stateEnteredAt rule`);
+        // Independently: the rule of kernel-spec.md, section 4; a migration keeps it (rule 5).
+        const want = step.call === "migrate" ? prev.stateEnteredAt : expectedStateEnteredAt(prev, commit.newSession.state, ctx.asOf);
+        assert.equal(commit.newSession.stateEnteredAt, want, `${label} stateEnteredAt rule`);
+      }
+      if ("fromFlowHash" in commit.audit || conformance.format === "mowa.record/1-draft.3") {
+        // Independently: what only a migration records (hashing-spec.md, section 4.8).
+        const migrated = step.call === "migrate";
+        assert.equal(commit.audit.fromFlowHash, migrated ? H(flowContent(flow)) : null, `${label} fromFlowHash`);
+        assert.equal(commit.audit.mappingHash, migrated ? H(mapping) : null, `${label} mappingHash`);
+        if (migrated) {
+          assert.deepEqual(commit.outbox, [], `${label} a migration sends no effects`);
+          assert.equal(commit.audit.resolvedKey, null, `${label} resolvedKey`);
+          assert.equal(commit.audit.guardFailed, false, `${label} guardFailed`);
+          assert.deepEqual(commit.newSession.variables, prev.variables, `${label} variables kept`);
+        }
       }
       if ("outbox" in expect) assert.deepEqual(commit.outbox.map((e) => e.kind), expect.outbox, `${label} outbox kinds`);
       if ("transitionIdDiffersFromStep" in expect) {
@@ -152,17 +180,19 @@ for (const c of conformance.cases) {
       }
 
       // Independent recomputation of every hash and of the chain link.
-      const op = step.call === "start" ? "start" : "advance";
+      const op = step.call;
       const sessionId = step.call === "start" ? step.sessionId : session.id;
       const fromVersion = step.call === "start" ? null : session.version;
-      check(commit, expectedHashes(op, sessionId, fromVersion, event, step.call === "start" ? { facts: {} } : facts, ctx, flow));
+      const decidedBy = step.call === "migrate" ? newFlow : flow;
+      check(commit, expectedHashes(op, sessionId, fromVersion, event, step.call === "advance" ? facts : { facts: {} }, ctx, decidedBy));
       assert.equal(resultHashOf(commit), commit.audit.resultHash, `${label} resultHash`);
       assert.equal(commit.newSession.lastResultHash, commit.audit.resultHash, `${label} lastResultHash`);
-      assert.equal(commit.audit.prevResultHash, session && step.call === "advance" ? session.lastResultHash : null, `${label} prevResultHash`);
+      assert.equal(commit.audit.prevResultHash, step.call === "start" ? null : prev.lastResultHash, `${label} prevResultHash`);
       assert.equal(commit.expectedSessionVersion, fromVersion, `${label} expectedSessionVersion`);
       assert.equal(commit.audit.format, conformance.format, `${label} format`);
       assert.equal(commit.kernelVersion, kernel.kernelVersion(), `${label} kernelVersion`);
       session = commit.newSession;
+      if (step.call === "migrate") caseFlow = newFlow;
     });
   });
 }

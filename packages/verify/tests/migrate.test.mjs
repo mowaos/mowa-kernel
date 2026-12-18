@@ -198,7 +198,7 @@ describe("migration preview (simulated)", () => {
 
   it("notes a format change it can't simulate, skips cases on another flow, and is deterministic", () => {
     const flow = withLimit(300);
-    const m = { ...mapping(bundle, flow, identity), to: { flowHash: flowHashOf(flow), format: "mowa.record/1-draft.3" } };
+    const m = { ...mapping(bundle, flow, identity), to: { flowHash: flowHashOf(flow), format: "mowa.record/9" } };
     const a = previewMigration([bundle], flow, m, wasm);
     assert.match(a.notes[0], /format change is not simulated/);
     assert.deepEqual(previewMigration([bundle], flow, m, wasm), a);

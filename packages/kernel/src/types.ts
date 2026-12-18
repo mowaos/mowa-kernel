@@ -15,12 +15,18 @@ export interface MowaKernel {
   /** `{op, sessionId, event}` → `{status: "OK", dedupKey, intentHash}` */
   dedupKeyJson(input: string): string;
   /**
+   * `{session, event, oldFlow, newFlow, mapping, ctx}` → `{status: "OK", commit}`: move an
+   * open session to a new flow version (kernel-spec.md, section 12). Since 0.15, format
+   * draft.3; kernels of older formats don't have it.
+   */
+  migrateJson?(input: string): string;
+  /**
    * The kernel release, e.g. `"0.13.0"`. Recorded on each commit as
    * `commit.kernelVersion`, outside every hash (since 0.13).
    */
   kernelVersion(): string;
   /**
-   * The record format this kernel writes, e.g. `"mowa.record/1-draft.2"`. Recorded in
+   * The record format this kernel writes, e.g. `"mowa.record/1-draft.3"`. Recorded in
    * every session and audit record and covered by `resultHash` (since 0.13).
    */
   recordFormat(): string;

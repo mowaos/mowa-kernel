@@ -134,7 +134,7 @@ export interface ExpectedHashes {
 }
 
 export function expectedHashes(
-  op: "start" | "advance",
+  op: "start" | "advance" | "migrate",
   sessionId: string,
   fromVersion: number | null,
   event: Record<string, unknown>,

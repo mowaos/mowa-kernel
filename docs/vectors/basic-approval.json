@@ -1,6 +1,6 @@
 {
   "description": "Two-step example: start, then advance with one declared fact and one undeclared fact (dropped). `format` is the record format the outputs were made under (hashing-spec.md, section 9). Outputs leave out `kernelVersion`, which is outside every hash: every release that writes this format must reproduce them exactly.",
-  "format": "mowa.record/1-draft.2",
+  "format": "mowa.record/1-draft.3",
   "inputs": {
     "flow": {
       "id": "example.approval",
@@ -111,7 +111,7 @@
     "start": {
       "newSession": {
         "id": "sess-1",
-        "format": "mowa.record/1-draft.2",
+        "format": "mowa.record/1-draft.3",
         "caseId": "case-1",
         "workflowId": "example.approval",
         "workflowVersion": "1",
@@ -122,7 +122,7 @@
         "createdAt": 1000,
         "updatedAt": 1000,
         "stateEnteredAt": 1000,
-        "lastResultHash": "370af8de3f4a2649169d56420ce9bac563c8c357200786c0a9fe191c061fb0e5"
+        "lastResultHash": "6db287d5ebba98724b6fee14ec1a496b6bc013efb23cbc2ee5e9d3606955fc9f"
       },
       "expectedSessionVersion": null,
       "audit": {
@@ -139,7 +139,7 @@
         "workflowId": "example.approval",
         "workflowVersion": "1",
         "flowHash": "d411be2a3130518da01f14b7c9b1a44793ab5f5ec44b042cef87bb064290f373",
-        "format": "mowa.record/1-draft.2",
+        "format": "mowa.record/1-draft.3",
         "decisionHash": "967a5d3cd9272dd9c7a78d0d20ede68715f723fcbd820729b4e54d4caab2686f",
         "contextRefs": {},
         "factsHash": "69a5a5c3d4a916b9ca4a56f468daac9848ecb661cf2496a3d422ab79cac086da",
@@ -148,8 +148,10 @@
           "id": "u-1"
         },
         "timestamp": 1000,
+        "fromFlowHash": null,
+        "mappingHash": null,
         "prevResultHash": null,
-        "resultHash": "370af8de3f4a2649169d56420ce9bac563c8c357200786c0a9fe191c061fb0e5"
+        "resultHash": "6db287d5ebba98724b6fee14ec1a496b6bc013efb23cbc2ee5e9d3606955fc9f"
       },
       "dedupKey": "0e96202f4c3d7748456871eb0f62922124bd0345ebb81809707f01f2adec5cd3",
       "outbox": []
@@ -157,7 +159,7 @@
     "advance": {
       "newSession": {
         "id": "sess-1",
-        "format": "mowa.record/1-draft.2",
+        "format": "mowa.record/1-draft.3",
         "caseId": "case-1",
         "workflowId": "example.approval",
         "workflowVersion": "1",
@@ -168,7 +170,7 @@
         "createdAt": 1000,
         "updatedAt": 2000,
         "stateEnteredAt": 2000,
-        "lastResultHash": "0edcdac3b9d462776efae34c94a9372fc05820d2b997d789c28007417c60e10d"
+        "lastResultHash": "95e05caf45083ce529cbd2ce7499c4ec9e8241d9102f3eefbd2e8595ed581ed9"
       },
       "expectedSessionVersion": 0,
       "audit": {
@@ -185,7 +187,7 @@
         "workflowId": "example.approval",
         "workflowVersion": "1",
         "flowHash": "d411be2a3130518da01f14b7c9b1a44793ab5f5ec44b042cef87bb064290f373",
-        "format": "mowa.record/1-draft.2",
+        "format": "mowa.record/1-draft.3",
         "decisionHash": "4988cbc2ca1244ae55af0fa4a80eb2321c15f3739f96e741c80e9e1ee8735055",
         "contextRefs": {
           "screeningList": "2026-11-01"
@@ -196,8 +198,10 @@
           "id": "u-1"
         },
         "timestamp": 2000,
-        "prevResultHash": "370af8de3f4a2649169d56420ce9bac563c8c357200786c0a9fe191c061fb0e5",
-        "resultHash": "0edcdac3b9d462776efae34c94a9372fc05820d2b997d789c28007417c60e10d"
+        "fromFlowHash": null,
+        "mappingHash": null,
+        "prevResultHash": "6db287d5ebba98724b6fee14ec1a496b6bc013efb23cbc2ee5e9d3606955fc9f",
+        "resultHash": "95e05caf45083ce529cbd2ce7499c4ec9e8241d9102f3eefbd2e8595ed581ed9"
       },
       "dedupKey": "f289372b7b72bd4a59aa7e85d5c96566e7b5b49c781c2a1122decbb8a4970452",
       "outbox": [

@@ -202,6 +202,11 @@ pub struct TransitionAudit {
     pub facts_hash: String,
     pub actor: ActorRef,
     pub timestamp: i64,
+    /// The flow a migration moved the session from (format draft.3). `None` on `start`
+    /// and `advance` steps; serialized as `null`, so it is in every audit record.
+    pub from_flow_hash: Option<String>,
+    /// `H(mapping)` of a migration step (format draft.3). `None` on `start` and `advance`.
+    pub mapping_hash: Option<String>,
     /// Preceding commit's `result_hash`, establishing an append-only audit hash chain.
     /// `None` for the genesis record written by `start`.
     #[serde(default)]
@@ -209,6 +214,66 @@ pub struct TransitionAudit {
     /// SHA-256 over canonical JSON of `[newSession, audit-with-empty-resultHash, outbox,
     /// expectedSessionVersion]`. Verifiers blank this field and newSession.lastResultHash, then recompute.
     pub result_hash: String,
+}
+
+/// One side of a migration mapping: a flow, and optionally a record format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MappingEnd {
+    pub flow_hash: String,
+    /// Optional. Absent stays absent in the mapping hash; `null` is refused when read.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_string"
+    )]
+    pub format: Option<String>,
+}
+
+/// A migration mapping, `mowa.migration-mapping/1-draft` (migration.md, section 3).
+/// Its hash is that of its canonical JSON as supplied: optional fields left out stay out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MigrationMapping {
+    #[serde(rename = "type")]
+    pub mapping_type: String,
+    pub from: MappingEnd,
+    pub to: MappingEnd,
+    /// Old state -> new state. Same names are not implied.
+    pub states: BTreeMap<String, String>,
+}
+
+impl MigrationMapping {
+    /// The shape rules of migration.md, section 3, that need no flow: the type, two
+    /// different lowercase hex hashes, and at least one state. Hosts and the WASM
+    /// interface refuse a mapping that breaks them as `BAD_REQUEST`.
+    pub fn shape_problem(&self) -> Option<String> {
+        let hex64 = |h: &str| {
+            h.len() == 64
+                && h.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        if self.mapping_type != crate::MIGRATION_MAPPING_TYPE {
+            return Some(format!(
+                "mapping type must be {}",
+                crate::MIGRATION_MAPPING_TYPE
+            ));
+        }
+        if !hex64(&self.from.flow_hash) || !hex64(&self.to.flow_hash) {
+            return Some("mapping flow hashes must be 64 lowercase hex".to_owned());
+        }
+        if self.from.flow_hash == self.to.flow_hash {
+            return Some("mapping from.flowHash and to.flowHash must differ".to_owned());
+        }
+        if self.states.is_empty() {
+            return Some("mapping states must not be empty".to_owned());
+        }
+        None
+    }
+}
+
+fn present_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 
 /// Everything the host must persist, atomically, or not at all.

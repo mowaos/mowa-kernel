@@ -45,6 +45,11 @@ pub fn advance_dedup_key(session_id: &str, event: &CanonicalEvent) -> String {
     dedup_key("advance", session_id, event)
 }
 
+/// Dedup key for `migrate` (format draft.3). Pure in `(session_id, event)`.
+pub fn migrate_dedup_key(session_id: &str, event: &CanonicalEvent) -> String {
+    dedup_key("migrate", session_id, event)
+}
+
 /// `hash({op, sessionId, caseId, idempotencyKey})`.
 fn dedup_key(op: &str, session_id: &str, event: &CanonicalEvent) -> String {
     canonical_hash(&obj([

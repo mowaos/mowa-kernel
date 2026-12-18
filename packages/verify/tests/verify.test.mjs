@@ -307,7 +307,7 @@ describe("@mowaos/verify", () => {
     let report = await verifyBundle(bundle);
     assert.equal(report.ok, true, JSON.stringify(report.errors));
     assert.deepEqual(report.recordFormats, [format]);
-    assert.deepEqual(report.verifierRecordFormats, [format, "mowa.record/1-draft.1"], "its own format, then each bundled reference kernel's");
+    assert.deepEqual(report.verifierRecordFormats, [format, "mowa.record/1-draft.1", "mowa.record/1-draft.2"], "its own format, then each bundled reference kernel's");
 
     // A format this verifier has no reference kernel for is refused, step by step.
     const other = clone(bundle);

@@ -11,7 +11,9 @@
 
 use std::path::PathBuf;
 
-use mowa_wasm::{advance_json_impl, dedup_key_json_impl, load_flow_json_impl, start_json_impl};
+use mowa_wasm::{
+    advance_json_impl, dedup_key_json_impl, load_flow_json_impl, migrate_json_impl, start_json_impl,
+};
 use serde_json::{Map, Value};
 
 fn vector(name: &str) -> Value {
@@ -82,9 +84,11 @@ fn kernel_conformance_vectors() {
         let name = c["name"].as_str().unwrap();
         let mut session: Option<Value> = None;
         let mut results: Vec<Value> = Vec::new();
+        // The flow the case is on; an OK migrate moves it to the new flow.
+        let mut case_flow = v["flow"].clone();
         for (i, step) in c["steps"].as_array().unwrap().iter().enumerate() {
             let label = format!("{name} [step {i}]");
-            let flow = merge_patch(&v["flow"], step.get("flowPatch").unwrap_or(&empty));
+            let flow = merge_patch(&case_flow, step.get("flowPatch").unwrap_or(&empty));
             let event = with_defaults(&v["eventDefaults"], step.get("event"));
             let ctx = with_defaults(&v["ctxDefaults"], step.get("ctx"));
             let facts = step
@@ -145,10 +149,64 @@ fn kernel_conformance_vectors() {
                         session = Some(out["commit"]["newSession"].clone());
                     }
                 }
+                "migrate" => {
+                    let prev = merge_patch(
+                        &session.clone().expect("migrate needs a session"),
+                        step.get("sessionPatch").unwrap_or(&empty),
+                    );
+                    let new_flow = merge_patch(
+                        &merge_patch(&v["flow"], v.get("migrationFlowPatch").unwrap_or(&empty)),
+                        step.get("newFlowPatch").unwrap_or(&empty),
+                    );
+                    let mapping = match step.get("mappingRaw") {
+                        Some(raw) => raw.clone(),
+                        None => merge_patch(
+                            &serde_json::json!({
+                                "type": "mowa.migration-mapping/1-draft",
+                                "from": { "flowHash": flow_hash(&flow) },
+                                "to": { "flowHash": flow_hash(&new_flow) },
+                            }),
+                            step.get("mapping").unwrap_or(&empty),
+                        ),
+                    };
+                    let req = serde_json::json!({
+                        "session": prev, "event": event, "oldFlow": flow, "newFlow": new_flow,
+                        "mapping": mapping, "ctx": ctx,
+                    });
+                    let out = call(migrate_json_impl, &req);
+                    check_step(&label, &out, expect, Some(&prev), &results);
+                    results.push(result_of(&out));
+                    if out["status"] == "OK" {
+                        let commit = &out["commit"];
+                        assert_eq!(
+                            commit["audit"]["fromFlowHash"],
+                            flow_hash(&flow),
+                            "{label} fromFlowHash"
+                        );
+                        assert!(
+                            commit["audit"]["mappingHash"].is_string(),
+                            "{label} mappingHash"
+                        );
+                        assert_eq!(commit["outbox"], serde_json::json!([]), "{label} outbox");
+                        assert_eq!(
+                            commit["newSession"]["stateEnteredAt"], prev["stateEnteredAt"],
+                            "{label} stateEnteredAt kept"
+                        );
+                        session = Some(commit["newSession"].clone());
+                        case_flow = new_flow;
+                    }
+                }
                 other => panic!("{label}: unknown call {other}"),
             }
         }
     }
+}
+
+/// A flow's hash, as the kernel computes it.
+fn flow_hash(flow: &Value) -> Value {
+    let out = call(load_flow_json_impl, flow);
+    assert_eq!(out["status"], "OK", "flow: {out}");
+    out["flowHash"].clone()
 }
 
 /// What later steps compare against: the audit record of a commit, or the error reply.
@@ -189,6 +247,12 @@ fn check_step(label: &str, out: &Value, expect: &Value, prev: Option<&Value>, re
         if let Some(want) = expect.get(key) {
             assert_eq!(&audit[key], want, "{label} {key}");
         }
+    }
+    if let Some(want) = expect.get("stateEnteredAt") {
+        assert_eq!(
+            &commit["newSession"]["stateEnteredAt"], want,
+            "{label} stateEnteredAt"
+        );
     }
     if let Some(want) = expect.get("outbox") {
         let kinds: Vec<&Value> = commit["outbox"]

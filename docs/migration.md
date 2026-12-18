@@ -66,12 +66,12 @@ A migration:
 No other field is allowed. The same mapping is what the preview reads and what the
 recorded step will approve, so a person previews exactly what they approve.
 
-## 4. The recorded step (planned for 0.15)
+## 4. The recorded step (0.15)
 
-**Draft, not implemented.** This section fixes the design so the kernel, the independent
-hasher and the verifier can be built against it. It may change until 0.15 ships; the
-release that implements it moves the normative text of section 4.2 into kernel-spec.md.
-Until then no kernel records a migration.
+**Draft.** The kernel operation (section 4.2) is in the 0.15 kernel and specified in
+kernel-spec.md, section 12. The approval checks (sections 4.3–4.5) are not built yet: a
+verifier does not check migration approvals until a release says so. This section may
+change until 0.15 ships.
 
 ### 4.1 Overview
 

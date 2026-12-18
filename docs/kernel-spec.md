@@ -6,8 +6,8 @@ effects to carry out) or an **error**. It reads no clock, performs no I/O, keeps
 state between calls and never stores anything. Identical inputs always give
 byte-identical output.
 
-This document defines that behaviour for record format `mowa.record/1-draft.2`
-(kernel 0.14), precisely enough to write a second implementation. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+This document defines that behaviour for record format `mowa.record/1-draft.3`
+(kernel 0.15), precisely enough to write a second implementation. The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 - Flow format: [flow-spec.md](flow-spec.md).
 - Hashes and identifiers: [hashing-spec.md](hashing-spec.md).
@@ -20,13 +20,11 @@ This document defines that behaviour for record format `mowa.record/1-draft.2`
 | --- | --- | --- |
 | `start` | session id, event, flow, context | A commit creating version 0 of a new session |
 | `advance` | session, event, flow, facts, context | A commit moving the session one step |
-| `dedupKey` | `START` or `ADVANCE`, session id, event | The duplicate-detection key and intent hash (section 7) |
+| `migrate` | session, event, old flow, new flow, mapping, context | A commit moving an open session to a new flow version (section 12; since 0.15) |
+| `dedupKey` | `START`, `ADVANCE` or `MIGRATE`, session id, event | The duplicate-detection key and intent hash (section 7) |
 | `loadFlow` | flow | The flow hash, or the validation errors (flow-spec.md, section 9) |
 
-Planned for 0.15 (record format draft.3, not implemented): a third operation, `migrate`,
-that moves an open session to a new flow version by a mapping (section 12).
-
-`start` and `advance` MUST only run on a flow that passed validation.
+`start`, `advance` and `migrate` MUST only run on flows that passed validation.
 
 ## 2. Inputs
 
@@ -99,7 +97,7 @@ step 0 of `advance` like any session of another format. A draft.2 session withou
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | Session id, chosen by the host |
-| `format` | string | The record format the session was started under (hashing-spec.md, section 9), e.g. `mowa.record/1-draft.2`. Never changes |
+| `format` | string | The record format the session was started under (hashing-spec.md, section 9), e.g. `mowa.record/1-draft.3`. Changes only by `migrate`, from the previous format to the kernel's (section 12) |
 | `caseId` | string | The case, copied from the start event |
 | `workflowId`, `workflowVersion` | string | The flow's `id` and `version` |
 | `flowHash` | string | The flow hash the session is pinned to |
@@ -371,11 +369,9 @@ TypeScript that shares no code with the kernel). The same vectors, with `vectors
 native build (`crates/mowa-wasm/tests/vectors.rs`, part of `cargo test`), so a host that
 links the Rust crates directly reaches the same decisions as one that loads the WASM.
 
-## 12. Migrate (planned for 0.15, format draft.3)
+## 12. Migrate
 
-**Draft, not implemented.** No released kernel has this operation. It is specified here
-so a kernel and an independent hasher can be built against it; it may change until 0.15
-ships. The rules it enforces, the mapping and the approval are in
+Since 0.15, format draft.3. The rules it enforces, the mapping and the approval are in
 [migration.md](migration.md); hashes in hashing-spec.md, section 4.8.
 
 `migrate(session, event, oldFlow, newFlow, mapping, ctx)`. `event.type` MUST be

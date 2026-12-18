@@ -7,10 +7,10 @@ use crate::error::KernelError;
 use crate::guard::{eval_guard, GuardEnv};
 use crate::ids;
 use crate::types::{
-    CanonicalEvent, Commit, DecisionContext, DecisionFacts, FactValue, SideEffect, TransitionAudit,
-    WorkflowSession,
+    CanonicalEvent, Commit, DecisionContext, DecisionFacts, FactValue, MigrationMapping,
+    SideEffect, TransitionAudit, WorkflowSession,
 };
-use crate::{KERNEL_VERSION, RECORD_FORMAT};
+use crate::{KERNEL_VERSION, MIGRATE_EVENT_TYPE, PREVIOUS_FORMAT, RECORD_FORMAT};
 
 /// Borrowed inputs: the kernel cannot mutate any of them (enforced by `&`).
 #[derive(Debug, Clone, Copy)]
@@ -29,6 +29,17 @@ pub struct StartInput<'a> {
     pub session_id: &'a str,
     pub event: &'a CanonicalEvent,
     pub flow: &'a ValidatedFlow,
+    pub ctx: &'a DecisionContext,
+}
+
+/// Inputs for moving an open session to a new flow version (kernel-spec.md, section 12).
+#[derive(Debug, Clone, Copy)]
+pub struct MigrateInput<'a> {
+    pub session: &'a WorkflowSession,
+    pub event: &'a CanonicalEvent,
+    pub old_flow: &'a ValidatedFlow,
+    pub new_flow: &'a ValidatedFlow,
+    pub mapping: &'a MigrationMapping,
     pub ctx: &'a DecisionContext,
 }
 
@@ -84,9 +95,10 @@ pub fn start(input: StartInput<'_>) -> Result<Commit, KernelError> {
     };
     let no_facts = DecisionFacts::default();
     build_commit(Step {
+        op: Op::Start,
         prev: None,
         new_session,
-        target_node: start_node,
+        effects: Some(start_node),
         resolved_key: None,
         guard_failed: false,
         event,
@@ -242,9 +254,10 @@ pub fn advance(input: AdvanceInput<'_>) -> Result<Commit, KernelError> {
     }
 
     build_commit(Step {
+        op: Op::Advance,
         prev: Some(session),
         new_session,
-        target_node,
+        effects: Some(target_node),
         resolved_key: Some(key),
         guard_failed,
         event,
@@ -254,12 +267,209 @@ pub fn advance(input: AdvanceInput<'_>) -> Result<Commit, KernelError> {
     })
 }
 
-/// Everything `start` and `advance` share once the target is decided.
+/// Moves an open session to a new version of its flow by an explicit mapping, as a
+/// normal chained step (kernel-spec.md, section 12; migration.md, rules 1-8). Checks run
+/// in the specified order. A session of the previous format moves to this kernel's.
+///
+/// The JSON interface refuses a wrong event type or a malformed mapping as `BAD_REQUEST`
+/// before the kernel runs; a direct caller gets `SERIALIZATION` for them.
+pub fn migrate(input: MigrateInput<'_>) -> Result<Commit, KernelError> {
+    let MigrateInput {
+        session,
+        event,
+        old_flow,
+        new_flow,
+        mapping,
+        ctx,
+    } = input;
+    let (old, new) = (old_flow.definition(), new_flow.definition());
+
+    if event.event_type != MIGRATE_EVENT_TYPE {
+        return Err(KernelError::Serialization {
+            reason: format!("a migration event must have type {MIGRATE_EVENT_TYPE}"),
+        });
+    }
+    if let Some(problem) = mapping.shape_problem() {
+        return Err(KernelError::Serialization { reason: problem });
+    }
+
+    // 0. This format or the one before it.
+    if session.format != RECORD_FORMAT && session.format != PREVIOUS_FORMAT {
+        return Err(KernelError::UnsupportedFormat {
+            session: session.format.clone(),
+            kernel: RECORD_FORMAT.to_owned(),
+        });
+    }
+    if session.state_entered_at.is_none() {
+        return Err(KernelError::Serialization {
+            reason: "a session of this format must have stateEnteredAt".to_owned(),
+        });
+    }
+    // 1. Agents propose, they never migrate; nor does the host acting on its own.
+    let actor = event.actor.actor_type.as_str();
+    if actor == "AI" || actor == "SYSTEM" {
+        return Err(KernelError::MigrationActor {
+            actor: actor.to_owned(),
+        });
+    }
+    // 2. Lifecycle: the old flow may be deprecated, the new one must be live.
+    if old.status == FlowStatus::Draft {
+        return Err(not_active(old));
+    }
+    if new.status != FlowStatus::Active {
+        return Err(not_active(new));
+    }
+    let in_window =
+        ctx.as_of >= new.effective_from && new.effective_to.is_none_or(|end| ctx.as_of < end);
+    if !in_window {
+        return Err(KernelError::OutsideEffectiveWindow { as_of: ctx.as_of });
+    }
+    // 3. The same workflow, from the session's version to another.
+    if session.workflow_id != old.id
+        || old.id != new.id
+        || session.workflow_version != old.version
+        || new.version == old.version
+    {
+        return Err(KernelError::WorkflowMismatch {
+            session: format!("{}@{}", session.workflow_id, session.workflow_version),
+            flow: format!("{}@{}", new.id, new.version),
+        });
+    }
+    // 4. The old flow is the one the session is pinned to.
+    if session.flow_hash != old_flow.content_hash() {
+        return Err(KernelError::FlowHashMismatch {
+            session: session.flow_hash.clone(),
+            flow: old_flow.content_hash().to_owned(),
+        });
+    }
+    // 5. The mapping names these flows and formats.
+    let mismatch = |field: &str| KernelError::MappingMismatch {
+        field: field.to_owned(),
+    };
+    if mapping.from.flow_hash != session.flow_hash {
+        return Err(mismatch("from.flowHash"));
+    }
+    if mapping.to.flow_hash != new_flow.content_hash() {
+        return Err(mismatch("to.flowHash"));
+    }
+    if mapping
+        .from
+        .format
+        .as_ref()
+        .is_some_and(|f| *f != session.format)
+    {
+        return Err(mismatch("from.format"));
+    }
+    if mapping
+        .to
+        .format
+        .as_ref()
+        .is_some_and(|f| f != RECORD_FORMAT)
+    {
+        return Err(mismatch("to.format"));
+    }
+    // 6. Every mapping key is an open state of the old flow.
+    for key in mapping.states.keys() {
+        if old.nodes.get(key).is_none_or(|n| n.terminal) {
+            return Err(KernelError::MappingInvalid { state: key.clone() });
+        }
+    }
+    // 7, 8. The case, and time never going backwards.
+    if event.case_id != session.case_id {
+        return Err(KernelError::CaseMismatch {
+            session_case: session.case_id.clone(),
+            event_case: event.case_id.clone(),
+        });
+    }
+    if ctx.as_of < session.updated_at {
+        return Err(KernelError::TimeRegressed {
+            as_of: ctx.as_of,
+            session_updated_at: session.updated_at,
+        });
+    }
+    // 9. The session is open in the old flow.
+    let node = old
+        .nodes
+        .get(&session.state)
+        .ok_or_else(|| KernelError::UnknownState {
+            state: session.state.clone(),
+        })?;
+    if node.terminal {
+        return Err(KernelError::SessionTerminal {
+            state: session.state.clone(),
+        });
+    }
+    // 10, 11. Its state is mapped, to an open state of the new flow.
+    let target = mapping
+        .states
+        .get(&session.state)
+        .ok_or_else(|| KernelError::StateNotMapped {
+            state: session.state.clone(),
+        })?;
+    match new.nodes.get(target) {
+        None => {
+            return Err(KernelError::MigrationTarget {
+                state: target.clone(),
+                reason: "missing".to_owned(),
+            })
+        }
+        Some(n) if n.terminal => {
+            return Err(KernelError::MigrationTarget {
+                state: target.clone(),
+                reason: "terminal".to_owned(),
+            })
+        }
+        Some(_) => {}
+    }
+
+    // stateEnteredAt and variables are kept (rules 5 and 7), even when the name changes.
+    let mut new_session = session.clone();
+    new_session.format = RECORD_FORMAT.to_owned();
+    new_session.workflow_version = new.version.clone();
+    new_session.flow_hash = new_flow.content_hash().to_owned();
+    new_session.state = target.clone();
+    new_session.version = session
+        .version
+        .checked_add(1)
+        .ok_or(KernelError::VersionOverflow)?;
+    new_session.updated_at = ctx.as_of;
+
+    let no_facts = DecisionFacts::default();
+    build_commit(Step {
+        op: Op::Migrate {
+            from_flow_hash: old_flow.content_hash(),
+            mapping_hash: hash_of(mapping)?,
+        },
+        prev: Some(session),
+        new_session,
+        effects: None,
+        resolved_key: None,
+        guard_failed: false,
+        event,
+        flow: new_flow,
+        facts: &no_facts,
+        ctx,
+    })
+}
+
+/// Which operation a step is, with what only a migration records.
+enum Op<'a> {
+    Start,
+    Advance,
+    Migrate {
+        from_flow_hash: &'a str,
+        mapping_hash: String,
+    },
+}
+
+/// Everything `start`, `advance` and `migrate` share once the target is decided.
 struct Step<'a> {
+    op: Op<'a>,
     /// `None` for `start`.
     prev: Option<&'a WorkflowSession>,
     new_session: WorkflowSession,
-    target_node: &'a FlowNode,
+    /// The node whose `onEnter` effects go in the outbox; `None` for a migration (rule 6).
+    effects: Option<&'a FlowNode>,
     resolved_key: Option<&'a str>,
     guard_failed: bool,
     event: &'a CanonicalEvent,
@@ -270,9 +480,10 @@ struct Step<'a> {
 
 fn build_commit(step: Step<'_>) -> Result<Commit, KernelError> {
     let Step {
+        op,
         prev,
         mut new_session,
-        target_node,
+        effects,
         resolved_key,
         guard_failed,
         event,
@@ -303,14 +514,22 @@ fn build_commit(step: Step<'_>) -> Result<Commit, KernelError> {
 
     let from_version = prev.map(|s| s.version);
     let transition_id = ids::transition_id(&new_session.id, from_version, &event_hash);
-    let dedup_key = match prev {
-        None => ids::start_dedup_key(&new_session.id, event),
-        Some(_) => ids::advance_dedup_key(&new_session.id, event),
+    let dedup_key = match op {
+        Op::Start => ids::start_dedup_key(&new_session.id, event),
+        Op::Advance => ids::advance_dedup_key(&new_session.id, event),
+        Op::Migrate { .. } => ids::migrate_dedup_key(&new_session.id, event),
+    };
+    let (from_flow_hash, mapping_hash) = match op {
+        Op::Migrate {
+            from_flow_hash,
+            mapping_hash,
+        } => (Some(from_flow_hash.to_owned()), Some(mapping_hash)),
+        _ => (None, None),
     };
     let prev_result_hash = prev.and_then(|s| s.last_result_hash.clone());
 
-    let outbox: Vec<SideEffect> = target_node
-        .on_enter
+    let outbox: Vec<SideEffect> = effects
+        .map_or(&[][..], |node| node.on_enter.as_slice())
         .iter()
         .enumerate()
         .map(|(i, effect)| SideEffect {
@@ -340,6 +559,8 @@ fn build_commit(step: Step<'_>) -> Result<Commit, KernelError> {
         facts_hash,
         actor: event.actor.clone(),
         timestamp: ctx.as_of,
+        from_flow_hash,
+        mapping_hash,
         prev_result_hash,
         result_hash: String::new(),
     };

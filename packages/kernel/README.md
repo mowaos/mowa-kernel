@@ -10,8 +10,8 @@ npm install @mowaos/kernel
 import { loadKernel } from "@mowaos/kernel";
 
 const kernel = await loadKernel();
-kernel.kernelVersion(); // "0.14.0"
-kernel.recordFormat(); // "mowa.record/1-draft.2"
+kernel.kernelVersion(); // "0.15.0"
+kernel.recordFormat(); // "mowa.record/1-draft.3"
 ```
 
 `loadKernel()` returns the kernel's JSON boundary: `loadFlowJson`, `startJson`, `advanceJson`, `dedupKeyJson`, `kernelVersion` and `recordFormat` (since 0.13). Each call takes and returns a JSON string, as described in the [kernel specification](https://github.com/mowaos/mowa-kernel/blob/main/docs/kernel-spec.md) and [host contract](https://github.com/mowaos/mowa-kernel/blob/main/docs/host-contract.md). The first call loads the binary; later calls return the same instance.
@@ -35,7 +35,7 @@ A session keeps the record format it started under, and a kernel advances only s
 import { loadKernels } from "@mowaos/kernel";
 import { MowaBrowserHost, WasmKernelBridge } from "@mowaos/host-browser";
 
-const [kernel, ...older] = await loadKernels(); // draft.2, then draft.1
+const [kernel, ...older] = await loadKernels(); // draft.3, then draft.2 and draft.1
 const host = new MowaBrowserHost(new WasmKernelBridge(kernel), {
   olderKernels: older.map((k) => new WasmKernelBridge(k)),
 });

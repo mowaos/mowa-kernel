@@ -3,10 +3,12 @@ import init, {
   dedupKeyJson,
   kernelVersion,
   loadFlowJson,
+  migrateJson,
   recordFormat,
   startJson,
 } from "../wasm/mowa_wasm.web.js";
 import initDraft1, * as draft1 from "../wasm/draft.1/mowa_wasm.web.js";
+import initDraft2, * as draft2 from "../wasm/draft.2/mowa_wasm.web.js";
 
 import { OLDER_KERNELS } from "./older.js";
 import type { LoadKernelOptions, LoadKernelsOptions, MowaKernel, WasmSource } from "./types.js";
@@ -19,12 +21,24 @@ const kernel: MowaKernel = Object.freeze({
   startJson,
   advanceJson,
   dedupKeyJson,
+  migrateJson,
   kernelVersion,
   recordFormat,
 });
 
 // The glue of each older format's kernel, by its folder under wasm/ (older.ts).
 const olderGlue: Record<string, { init: typeof initDraft1; kernel: MowaKernel }> = {
+  "draft.2": {
+    init: initDraft2,
+    kernel: Object.freeze({
+      loadFlowJson: draft2.loadFlowJson,
+      startJson: draft2.startJson,
+      advanceJson: draft2.advanceJson,
+      dedupKeyJson: draft2.dedupKeyJson,
+      kernelVersion: draft2.kernelVersion,
+      recordFormat: draft2.recordFormat,
+    }),
+  },
   "draft.1": {
     init: initDraft1,
     kernel: Object.freeze({

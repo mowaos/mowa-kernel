@@ -6,6 +6,33 @@ the JSON contract or a hash formula, and the entry will say so.
 
 ## Unreleased
 
+Record format `mowa.record/1-draft.3`: a new format, so every `resultHash` differs from
+draft.2 for the same inputs. The flow, facts and decision hashes, ids and dedup keys of
+`start` and `advance` steps are unchanged, and so is every flow hash.
+
+### Added
+
+- **`migrate`, the recorded migration step** (kernel-spec.md, section 12): a third kernel
+  operation that moves an open session to a new version of its flow by an explicit
+  mapping, as a normal chained step. The kernel enforces the rules of migration.md: the
+  same workflow, open cases only, an explicit mapping, no terminal target,
+  `stateEnteredAt` and `variables` kept, no entry effects, and no `AI` or `SYSTEM` actor.
+  New error codes `MIGRATION_ACTOR`, `MAPPING_MISMATCH`, `MAPPING_INVALID`,
+  `STATE_NOT_MAPPED` and `MIGRATION_TARGET`. WASM: `migrateJson`; `dedupKeyJson` takes
+  `MIGRATE`. A draft.3 kernel's `migrate` also takes a draft.2 session, and moves it to
+  draft.3.
+- The audit record of every draft.3 step has `fromFlowHash` and `mappingHash`, `null`
+  except on a migration (hashing-spec.md, section 4.8).
+- `@mowaos/kernel` ships the latest draft.2 kernel (0.14.2) next to the draft.1 kernel;
+  `loadKernels()` returns three kernels. `MowaKernel.migrateJson` is optional: only the
+  newest kernel has it.
+- Vectors: the draft.2 set moves to `docs/vectors/draft.2/` and keeps replaying under
+  the 0.14.0 reference kernel. The top-level set is draft.3, with 34 new conformance
+  cases covering each migration check and its order.
+
+Not yet: the verifier does not replay or check migration steps, and the host has no
+migration call. Both follow before 0.15.
+
 ### Changed
 
 - `mowa-mcp try` ends with a dim sign-off line, `-- --- .-- .- --- ...`, only when its
