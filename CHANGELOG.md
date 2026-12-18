@@ -4,6 +4,16 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+### Changed
+
+- `mowa-mcp try` ends with a dim sign-off line, `-- --- .-- .- --- ...`, only when its
+  output is a terminal and `NO_COLOR` is unset. Piped output and `serve` are unchanged.
+- Playground: while the badge says "Loading…", it pulses slowly. The pulse runs only
+  under `prefers-reduced-motion: no-preference`, and stops once the badge shows a result;
+  the self-test checks both.
+
 ## 0.14.2 (2026-12-18)
 
 Additions within record format `mowa.record/1-draft.2`: no decision, hash or formula

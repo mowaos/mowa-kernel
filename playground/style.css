@@ -66,6 +66,15 @@ a { color: var(--accent); }
 }
 .badge.pass { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
 .badge.fail { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
+/* While the badge still says "Loading…": a slow pulse of three short dips, the S in
+   -- --- .-- .- --- ... . Decoration only: the text says the same, and it runs only when motion is allowed. */
+@media (prefers-reduced-motion: no-preference) {
+  .badge:not(.pass):not(.fail) { animation: morse-pulse 2.4s ease-in-out infinite; }
+}
+@keyframes morse-pulse {
+  0%, 6%, 12%, 18%, 100% { opacity: 1; }
+  3%, 9%, 15% { opacity: .55; }
+}
 
 main { max-width: 1200px; margin: 0 auto; padding: 16px; }
 .blurb { margin: 0 0 16px; max-width: 75ch; }

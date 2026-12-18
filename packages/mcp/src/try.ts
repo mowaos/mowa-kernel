@@ -189,5 +189,7 @@ export async function runTry(options: TryOptions): Promise<number> {
       "",
     ].join("\n")
   );
+  // Sign-off, in a terminal only: never when piped or with NO_COLOR, so copied output stays plain.
+  if (tty) write(dim("-- --- .-- .- --- ...") + "\n");
   return 0;
 }

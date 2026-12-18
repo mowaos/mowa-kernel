@@ -146,6 +146,19 @@ export async function selftest() {
     check($("badge").textContent.startsWith("PASS"), "bad link left the page broken");
     log.push("bad replay link rejected cleanly");
 
+    progress("pulse");
+    // The loading pulse is decoration: it stops once the badge has a verdict, and under reduced motion.
+    const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]);
+    const pulses = rules.filter((r) => r.style?.animationName === "morse-pulse" || [...(r.cssRules ?? [])].some((c) => c.style?.animationName === "morse-pulse"));
+    check(pulses.length > 0 && pulses.every((r) => r instanceof CSSMediaRule && r.conditionText.includes("prefers-reduced-motion: no-preference")), "the badge pulse is not limited to prefers-reduced-motion: no-preference");
+    check(getComputedStyle($("badge")).animationName === "none", "the badge still pulses after its verdict");
+    const probe = document.body.appendChild(Object.assign(document.createElement("div"), { className: "badge" }));
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const anim = getComputedStyle(probe).animationName;
+    probe.remove();
+    check(anim === (reduced ? "none" : "morse-pulse"), `loading badge animation ${anim} (reduced motion ${reduced})`);
+    log.push(`loading pulse ${reduced ? "off (reduced motion)" : "on"}, off after the verdict`);
+
     progress("what if");
     // "What if the rules changed?": a lower cost limit, run on the seeded history.
     set($("whatif-limit"), "300", "input");

@@ -496,6 +496,7 @@ describe("first run: try, verify, serve --example", () => {
     ]) {
       assert.ok(r.stdout.includes(line), `missing: ${line}\n${r.stdout}`);
     }
+    assert.ok(!r.stdout.includes("-- --- .-- .- --- ..."), "the sign-off line appears only in a terminal, never in piped output");
     const bundle = r.stdout.match(/verify (\S+bundle\.json)/)[1];
     const edited = r.stdout.match(/verify (\S+bundle-edited\.json)/)[1];
 
@@ -621,6 +622,17 @@ describe("anchors: import, list, export, verify", () => {
     const ours = spawnSync(process.execPath, [cli, "verify", anchoredPath, "--trust", `${ORIGIN}=${KEY}`], { encoding: "utf8" });
     assert.equal(ours.stdout, standalone.stdout);
     assert.equal(ours.stderr, standalone.stderr);
+  });
+});
+
+describe("try's sign-off line", () => {
+  const hasScript = spawnSync("script", ["--version"], { encoding: "utf8" }).status === 0;
+  it("prints in a terminal, and not with NO_COLOR", { skip: !hasScript && "needs util-linux script for a pseudo-terminal" }, () => {
+    const inTerminal = (env) => spawnSync("script", ["-qec", `"${process.execPath}" "${cli}" try`, "/dev/null"], { encoding: "utf8", env }).stdout;
+    const env = { ...process.env };
+    delete env.NO_COLOR;
+    assert.ok(inTerminal(env).includes("-- --- .-- .- --- ..."), "missing in a terminal");
+    assert.ok(!inTerminal({ ...env, NO_COLOR: "1" }).includes("-- --- .-- .- --- ..."), "present with NO_COLOR");
   });
 });
 
