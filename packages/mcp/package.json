@@ -37,7 +37,7 @@
   "scripts": {
     "build": "tsc",
     "pretest": "npm run build",
-    "test": "node --test tests/mcp.test.mjs tests/host-conformance.test.mjs tests/skill.test.mjs"
+    "test": "node --test tests/mcp.test.mjs tests/host-conformance.test.mjs tests/skill.test.mjs tests/migrate.test.mjs"
   },
   "repository": {
     "type": "git",

@@ -36,6 +36,8 @@ export const OPS = testKey("operator ops");
 export const ALICE = testKey("person alice");
 export const OPERATOR_ID = "operator:ops";
 
+export const baseFlowHash = flowHashOf(baseFlow);
+
 /** The new flow version: the same workflow, the cost limit at 300. */
 export const newFlow = (() => {
   const f = clone(baseFlow);

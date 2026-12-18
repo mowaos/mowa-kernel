@@ -146,6 +146,27 @@ npx @mowaos/mcp verify bundle.json --people people.keys --require-person-signatu
 - For scripts where no agent has a shell, `MOWA_MCP_UNATTENDED=1` reads the passphrase
   from `MOWA_PERSON_KEY_PASSPHRASE`.
 
+## Migrations (draft, since 0.15)
+
+People move open cases to a new version of their flow, by an explicit mapping
+([docs/migration.md](../../docs/migration.md)). Preview first, then migrate:
+
+```bash
+npx @mowaos/verify migrate-preview --flow v2.flow.json --map mapping.json bundle.json
+npx @mowaos/mcp migrate case-1a2b3c4d5e6f --flow v2.flow.json --map mapping.json --as HUMAN --key ~/.mowa/person-key.json
+npx @mowaos/mcp migrate case-1… case-2… --flow v2.flow.json --map mapping.json --as HUMAN --key ops.json --batch
+npx @mowaos/mcp verify bundle.json --people people.keys --operators operators.keys --require-migration-approval
+```
+
+- Without `--batch`, the key's owner signs each case. With `--batch`, they sign one batch
+  over all the cases, as its operator; a verifier trusts that key with `--operators`.
+  `--not-after <epoch ms>` ends the batch's approval at a known time.
+- The kernel enforces the rules of migration: the same workflow, a new version, open
+  cases only, every state mapped, no terminal target, the case's clock kept, no entry
+  effects. A refused case does not stop the others.
+- There is no migrate tool for agents, and the command asks for the case ids at a
+  terminal, as `act` does. With a people file, a migration must be signed.
+
 ## What the agent sees
 
 | Tool | What it does |

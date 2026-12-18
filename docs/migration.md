@@ -2,9 +2,9 @@
 
 **Draft.** This document sets the rules for moving open cases to a new version of their
 flow. Two parts:
-- **The migration preview** (section 5) is in `@mowaos/verify` from the next release
-  (`mowa-verify migrate-preview`, and `previewMigration` for scripts and browsers). It is
-  simulated: it records nothing.
+- **The migration preview** (section 5) is in `@mowaos/verify` (`mowa-verify
+  migrate-preview`, and `previewMigration` for scripts and browsers). It records nothing:
+  from 0.15 it is a dry run of the kernel's `migrate`; with an older kernel, a simulation.
 - **The recorded migration step** (sections 2–4) is planned for 0.15. Section 4 is its
   draft design: a third kernel operation next to `start` and `advance`, record format
   `mowa.record/1-draft.3`, and approval by a person or an operator batch. Until then, a
@@ -70,8 +70,8 @@ recorded step will approve, so a person previews exactly what they approve.
 
 **Draft.** The kernel operation (section 4.2) is in the 0.15 kernel and specified in
 kernel-spec.md, section 12; `@mowaos/verify` 0.15 replays migration steps and checks
-their approvals (section 4.5). The host has no migration call yet. This section may
-change until 0.15 ships.
+their approvals (section 4.5); `@mowaos/host-browser` has `migrateSession`, and
+`mowa-mcp migrate` signs per case or by batch. This section may change until 0.15 ships.
 
 ### 4.1 Overview
 
@@ -237,13 +237,18 @@ move into it before compares equal to a move into its mapped state after, so a r
 alone is not a change. A state both flows have is compared as it is, even when the mapping
 moves open cases out of it. The report lists the renamed states (`renamed`).
 
-**How it is simulated.** The kernel keeps no state, so the preview takes a copy of each
-case's last session, applies rules 5–8 (new `flowHash` and `workflowVersion`, the mapped
-state, `version` + 1, `stateEnteredAt` and `variables` kept) and asks the kernel about the
-next events. Nothing is recorded. When the recorded step exists, the preview will run it
-as a dry run instead. A format change in `to.format` is noted but not simulated.
+**A dry run (since 0.15).** The kernel keeps no state, so the preview runs the kernel's
+own `migrate` on each case's last session, with a preview event and no approval, and
+asks the kernel about the next events from the session it returns. Nothing is recorded,
+and approvals are not checked. A case the kernel's `migrate` refuses for a reason the
+mapping checks above don't cover (another format, workflow or flow, for example) is
+`refused-kernel`, with the kernel's code. With a kernel before 0.15, which has no
+`migrate`, the preview simulates the move instead: it takes a copy of the session and
+applies rules 5–8 (new `flowHash` and `workflowVersion`, the mapped state, `version` + 1,
+`stateEnteredAt` and `variables` kept), and a format change in `to.format` is noted but not
+simulated.
 
-The report (`mowa.migration-preview/1-draft`) has `simulated: true`, the old and new flow,
+The report (`mowa.migration-preview/1-draft`) has `simulated` (false for a dry run), the old and new flow,
 the kernel, `asOf`, `ok` (false when any case is refused or needs attention), totals,
 groups of cases with the same result, states and reasons, the renamed states, and every
 case with its moves before and after.

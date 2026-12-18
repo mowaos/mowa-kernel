@@ -18,7 +18,7 @@ export interface MigrationMapping {
   states: Record<string, string>;
 }
 
-export type PreviewResult = "moves" | "moves-changed" | "attention" | "refused-unmapped" | "refused-target";
+export type PreviewResult = "moves" | "moves-changed" | "attention" | "refused-unmapped" | "refused-target" | "refused-kernel";
 
 /** One way out of a state: who may take it, and what the kernel says on the last recorded facts. */
 export interface PreviewMove {
@@ -53,8 +53,12 @@ export interface PreviewGroup {
 
 export interface MigrationPreviewReport {
   format: typeof MIGRATION_PREVIEW_FORMAT;
-  /** Always true until the recorded migration operation exists. */
-  simulated: true;
+  /**
+   * False when the kernel has `migrate` (since 0.15): each case then moves by the real
+   * operation, as a dry run, and nothing is recorded. True with an older kernel: the move
+   * is simulated by copying the session.
+   */
+  simulated: boolean;
   from: { flowId: string; version: string; flowHash: string };
   to: { flowId: string; version: string; flowHash: string };
   kernel: { version: string; format: string | null };
@@ -70,6 +74,8 @@ export interface MigrationPreviewReport {
     attention: number;
     refusedUnmapped: number;
     refusedTarget: number;
+    /** Cases the kernel's migrate refuses for another reason (format, workflow, time), with its code. */
+    refusedKernel: number;
     closed: number;
     otherFlow: number;
   };
@@ -195,11 +201,12 @@ export function previewMigration(
 
   const notes: string[] = [];
   const kernelFormat = wasm.recordFormat?.() ?? null;
-  if (map.to.format !== undefined && map.to.format !== kernelFormat) {
+  const dryRun = typeof wasm.migrateJson === "function";
+  if (!dryRun && map.to.format !== undefined && map.to.format !== kernelFormat) {
     notes.push(`The mapping moves cases to format ${map.to.format}; this kernel writes ${String(kernelFormat)}, so the format change is not simulated.`);
   }
 
-  const totals = { open: 0, moves: 0, movesChanged: 0, attention: 0, refusedUnmapped: 0, refusedTarget: 0, closed: 0, otherFlow: 0 };
+  const totals = { open: 0, moves: 0, movesChanged: 0, attention: 0, refusedUnmapped: 0, refusedTarget: 0, refusedKernel: 0, closed: 0, otherFlow: 0 };
   const cases: PreviewCase[] = [];
   for (const b of loaded) {
     for (const s of b.sessions) {
@@ -235,8 +242,35 @@ export function previewMigration(
         cases.push({ ...base, toState: null, result: "refused-target", reasons: [node ? `'${target}' is terminal in the new flow` : `the new flow has no state '${target}'`], after: [] });
         continue;
       }
-      // Decision D9: keep stateEnteredAt and variables, version + 1, no onEnter effects.
-      const moved = { ...session, flowHash, workflowVersion: candidate.version, state: target, version: Number(session.version) + 1 };
+      // With migrate (since 0.15), the kernel's own operation, as a dry run: it enforces
+      // decision D9 itself. Before, a simulation of it: keep stateEnteredAt and variables,
+      // version + 1, no onEnter effects.
+      let moved: Record<string, unknown>;
+      if (dryRun) {
+        const at = Math.max(asOf, Number(session.updatedAt ?? asOf));
+        const event = {
+          id: `preview-${String(s.sessionId)}`,
+          type: "mowa.migrate",
+          source: "mowa-verify.migrate-preview",
+          caseId: session.caseId,
+          timestamp: at,
+          idempotencyKey: `preview-${String(s.sessionId)}`,
+          actor: { type: "HUMAN", id: "preview" },
+          payload: {},
+        };
+        const out = JSON.parse(
+          wasm.migrateJson!(JSON.stringify({ session, event, oldFlow: oldSimulated, newFlow: simulated, mapping, ctx: { asOf: at, contextRefs: {} } }))
+        ) as { status: string; commit?: { newSession: Record<string, unknown> }; error?: { code?: string } };
+        if (out.status !== "OK" || !out.commit) {
+          const code = out.error?.code ?? out.status;
+          totals.refusedKernel += 1;
+          cases.push({ ...base, toState: null, result: "refused-kernel", reasons: [`the kernel's migrate refuses it: ${code}`], after: [] });
+          continue;
+        }
+        moved = out.commit.newSession;
+      } else {
+        moved = { ...session, flowHash, workflowVersion: candidate.version, state: target, version: Number(session.version) + 1 };
+      }
       const after = movesFrom(moved, candidate, simulated, facts, ctx, asOf, wasm);
       const mappedBefore = throughMapping(before, renamed);
       const reasons: string[] = [];
@@ -275,18 +309,18 @@ export function previewMigration(
     g.count += 1;
     g.cases.push({ sessionId: c.sessionId, caseId: c.caseId, version: c.version });
   }
-  const order: PreviewResult[] = ["refused-unmapped", "refused-target", "attention", "moves-changed", "moves"];
+  const order: PreviewResult[] = ["refused-unmapped", "refused-target", "refused-kernel", "attention", "moves-changed", "moves"];
   const sorted = [...groups.values()].sort((a, b) => order.indexOf(a.result) - order.indexOf(b.result) || b.count - a.count || a.fromState.localeCompare(b.fromState));
 
   return {
     format: MIGRATION_PREVIEW_FORMAT,
-    simulated: true,
+    simulated: !dryRun,
     from: { flowId: String(oldFlow.id), version: String(oldFlow.version), flowHash: map.from.flowHash },
     to: { flowId: String(candidate.id), version: String(candidate.version), flowHash },
     kernel: { version: wasm.kernelVersion(), format: kernelFormat },
     asOf,
     baselineVerified: options.baselineVerified === true,
-    ok: totals.refusedUnmapped + totals.refusedTarget + totals.attention === 0,
+    ok: totals.refusedUnmapped + totals.refusedTarget + totals.refusedKernel + totals.attention === 0,
     totals,
     groups: sorted,
     cases,
@@ -298,9 +332,10 @@ export function previewMigration(
 /** Human-readable lines for a migration preview. */
 export function formatMigrationPreview(r: MigrationPreviewReport): string[] {
   const t = r.totals;
-  const refused = t.refusedUnmapped + t.refusedTarget;
+  const refused = t.refusedUnmapped + t.refusedTarget + (t.refusedKernel ?? 0);
+  const mode = r.simulated ? "simulated" : "dry run";
   const lines = [
-    `${r.ok ? "PASS" : "REVIEW"} (simulated): ${t.open} open case(s) of ${r.from.flowId}, ${r.from.version} → ${r.to.version} (${r.to.flowHash.slice(0, 12)}…), next moves at ${new Date(r.asOf).toISOString()}`,
+    `${r.ok ? "PASS" : "REVIEW"} (${mode}): ${t.open} open case(s) of ${r.from.flowId}, ${r.from.version} → ${r.to.version} (${r.to.flowHash.slice(0, 12)}…), next moves at ${new Date(r.asOf).toISOString()}`,
     `${t.moves} move, ${t.movesChanged} move with changed next steps, ${t.attention} need attention, ${refused} refused; ${t.closed} closed and ${t.otherFlow} on another flow left out`,
   ];
   if (!r.baselineVerified) lines.push("The bundles were not verified first: the cases are only what the files claim.");
@@ -325,6 +360,11 @@ export function formatMigrationPreview(r: MigrationPreviewReport): string[] {
     if (g.cases.length > 5) lines.push(`    … and ${g.cases.length - 5} more`);
   }
   lines.push("");
-  lines.push("Simulated: nothing is recorded or signed. Next moves use the last recorded facts; a real step uses the host's facts at the time.");
+  lines.push(
+    (r.simulated
+      ? "Simulated: nothing is recorded or signed."
+      : "Dry run of the kernel's migrate: nothing is recorded or signed, and approvals are not checked.") +
+      " Next moves use the last recorded facts; a real step uses the host's facts at the time."
+  );
   return lines;
 }

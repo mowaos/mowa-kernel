@@ -30,8 +30,11 @@ import {
 } from "@mowaos/host-browser";
 
 import {
+  buildMigrationBatch,
   checkPersonSignature,
   effectDecisionMessage,
+  mappingHashOf,
+  migrationSignatureMessage,
   PERSON_KEY_REF,
   PERSON_SIG_REF,
   personSignatureMessage,
@@ -516,6 +519,113 @@ export class AgentHost implements McpHost {
     const signature = await this.signEffectDecision(effectId, "REJECT", signer);
     await this.host.rejectEffect(effectId, reason);
     this.storage.saveEffectSignature(signature);
+  }
+
+  /**
+   * Move cases to a new version of their flow by `mapping` (docs/migration.md, section 4;
+   * since 0.15). For people, never for agents: there is no migrate tool. Each case is
+   * approved by the signer's signature over that case (`mowa.migration-signature/1`), or,
+   * with `batch`, by one signed operator batch over all of them (`mowa.migration`), with the
+   * signer as the operator. Without a signer, and only on a host with no people file, the
+   * steps carry no approval, and a verifier reports them as such. Cases are migrated one by
+   * one; a refused case does not stop the others.
+   */
+  async migrate(params: {
+    caseIds: string[];
+    newFlow: unknown;
+    mapping: Record<string, unknown>;
+    actor: ActorRef;
+    signer?: PersonSigner;
+    batch?: boolean;
+    notAfter?: number;
+  }): Promise<{ results: Array<{ caseId: string } & (Committed | Refusal)>; batch?: { hash: string; size: number } }> {
+    const refuse = (code: string, message: string) => ({ results: params.caseIds.map((caseId) => ({ caseId, ok: false as const, code, message })) });
+    if (params.actor.type === AGENT_ACTOR_TYPE || params.actor.type === "SYSTEM") {
+      return refuse("MIGRATION_ACTOR", "A migration is approved by a person or an operator, never by an agent or the system.");
+    }
+    if (params.signer && params.signer.actorId !== params.actor.id) {
+      return refuse("BAD_REQUEST", `The key is for ${params.signer.actorId}, not ${params.actor.id}.`);
+    }
+    if (!params.signer && this.options.people) {
+      return refuse("PERSON_SIGNATURE_REQUIRED", "This host needs a migration signed with a key (--key). Nothing was recorded.");
+    }
+    if (params.batch && !params.signer) return refuse("BAD_REQUEST", "A batch is signed by its operator: give a key (--key).");
+    let newFlowHash: string;
+    try {
+      newFlowHash = (await this.host.installFlow(params.newFlow)).flowHash;
+    } catch (err) {
+      return { results: params.caseIds.map((caseId) => ({ caseId, ...this.refusal(err) })) };
+    }
+    const mappingHash = mappingHashOf(params.mapping);
+    const sessions = new Map<string, WorkflowSession>();
+    for (const caseId of params.caseIds) {
+      const s = await this.storage.getSession(caseId);
+      if (s) sessions.set(caseId, s);
+    }
+
+    // One batch over every case that exists, each at its latest step.
+    let built: Awaited<ReturnType<typeof buildMigrationBatch>> | undefined;
+    let signedBatch: { batch: Record<string, unknown>; keyId: string; sig: string } | undefined;
+    if (params.batch && params.signer) {
+      const cases = [...sessions.values()].filter((s) => s.lastResultHash).map((s) => ({ sessionId: s.id, prevResultHash: s.lastResultHash! }));
+      if (cases.length === 0) return refuse("BAD_REQUEST", "None of these cases exists.");
+      const formats = new Set([...sessions.values()].map((s) => s.format));
+      if (formats.size !== 1) return refuse("BAD_REQUEST", "A batch moves cases of one record format: migrate the formats apart.");
+      try {
+        built = await buildMigrationBatch(cases, {
+          operatorId: params.signer.actorId,
+          mappingHash,
+          fromFormat: String([...formats][0]),
+          toFormat: this.options.kernel.recordFormat?.() ?? "",
+          ...(params.notAfter === undefined ? {} : { notAfter: params.notAfter }),
+        });
+      } catch (err) {
+        return refuse("BAD_REQUEST", (err as Error).message);
+      }
+      signedBatch = { batch: { ...built.batch }, keyId: params.signer.keyId, sig: params.signer.sign(built.message) };
+      // With a people file, the operator's key must be listed in it too.
+      const check = await this.checkSigner(params.signer, built.message, signedBatch.sig);
+      if (!check.ok) return refuse(check.code, check.message);
+    }
+
+    const results: Array<{ caseId: string } & (Committed | Refusal)> = [];
+    for (const caseId of params.caseIds) {
+      const session = sessions.get(caseId);
+      if (!session) {
+        results.push({ caseId, ok: false, code: "UNKNOWN_CASE", message: `No case '${caseId}'.` });
+        continue;
+      }
+      const current = await this.view(session, params.actor.type);
+      const event = this.makeEvent(caseId, "mowa.migrate", params.actor, {});
+      const contextRefs: Record<string, string> = {};
+      if (built && signedBatch) {
+        contextRefs["mowa.migration"] = built.refs[caseId]!;
+      } else if (params.signer) {
+        const message = migrationSignatureMessage({ event, mappingHash, sessionId: caseId, prevResultHash: session.lastResultHash ?? null });
+        const signature = params.signer.sign(message);
+        const check = await this.checkSigner(params.signer, message, signature);
+        if (!check.ok) {
+          results.push({ caseId, ...check, current });
+          continue;
+        }
+        contextRefs[PERSON_KEY_REF] = params.signer.keyId;
+        contextRefs[PERSON_SIG_REF] = signature;
+      }
+      try {
+        const commit = await this.host.migrateSession({
+          sessionId: caseId,
+          event,
+          newFlowHash,
+          mapping: params.mapping,
+          ctx: { asOf: event.timestamp, contextRefs },
+          ...(signedBatch ? { migrationBatch: signedBatch } : {}),
+        });
+        results.push({ caseId, ...(await this.committed(commit, params.actor.type)) });
+      } catch (err) {
+        results.push({ caseId, ...this.refusal(err, current) });
+      }
+    }
+    return { results, ...(built ? { batch: { hash: built.hash, size: built.batch.size } } : {}) };
   }
 
   /**

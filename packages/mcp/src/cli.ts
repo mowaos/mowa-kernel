@@ -47,6 +47,7 @@ Check a record (offline, same checks and report as npx @mowaos/verify):
                   [--require-anchor[=final]] [--max-anchor-age <n><s|m|h|d>]
                   [--people <id>=<key> | <file>]... [--require-person-signatures]
                   [--systems <source>=<key> | <file>]... [--require-fact-signatures]
+                  [--operators <id>=<key> | <file>]... [--require-migration-approval]
 
 Anchors (docs/anchoring.md), for people:
   mowa-mcp anchors import <file> [--trust ...]   store issued anchors; exports then carry them
@@ -60,6 +61,10 @@ the case id, so an agent's tool call cannot run them):
   mowa-mcp confirm <effectId>            confirm an effect that waits for a person
   mowa-mcp reject <effectId> [--reason text]
   mowa-mcp export <caseId>... [--out bundle.json]   then: mowa-mcp verify bundle.json
+  mowa-mcp migrate <caseId>... --flow new.flow.json --map mapping.json --as <ACTOR_TYPE>
+                  [--id name] [--key file] [--batch] [--not-after <epoch ms>]
+                                         move cases to a new flow version (docs/migration.md):
+                                         signed per case, or with --batch one signed batch
 
 Person keys (docs/person-signatures.md): with a people file, act as a person, confirm and
 reject must be signed with the person's key; you type its passphrase, and the agent cannot.
@@ -83,9 +88,9 @@ stdio pipe. ${UNATTENDED_ENV}=1 lets scripts run the people's commands without a
 only where no agent has a shell.`;
 
 /** Flags that never take a value, so the next argument stays positional. */
-const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "allow-same-user", "require-anchor", "require-person-signatures", "require-fact-signatures", "help"]);
+const BOOLEAN_FLAGS = new Set(["json", "full", "slow", "example", "allow-same-user", "require-anchor", "require-person-signatures", "require-fact-signatures", "require-migration-approval", "batch", "help"]);
 /** Flags that may be given more than once; their values are joined with newlines. */
-const REPEATABLE_FLAGS = new Set(["trust", "people", "systems"]);
+const REPEATABLE_FLAGS = new Set(["trust", "people", "systems", "operators"]);
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string> } {
   const positional: string[] = [];
@@ -272,7 +277,21 @@ async function anchorOptions(flags: Record<string, string>, verify: typeof impor
   }
   const requireFactSignatures = flags["require-fact-signatures"] === "true";
   if (requireFactSignatures && systems.length === 0) fail("--require-fact-signatures needs --systems");
-  return { trust, requireAnchor, maxAnchorAgeMs, people, requirePersonSignatures, systems, requireFactSignatures };
+  const operators: Awaited<ReturnType<typeof verify.operatorKey>>[] = [];
+  try {
+    for (const value of flags.operators ? flags.operators.split("\n") : []) {
+      const entries = existsSync(value) ? verify.parseOperatorsFile(readFileSync(value, "utf8")) : [verify.parseOperatorsSpec(value)];
+      for (const [operatorId, key] of entries) operators.push(await verify.operatorKey(operatorId, key));
+    }
+    verify.refuseLoneComponents(operators.map((k) => ({ ...k, name: k.operatorId })));
+  } catch (err) {
+    fail((err as Error).message);
+  }
+  const requireMigrationApproval = flags["require-migration-approval"] === "true";
+  if (requireMigrationApproval && operators.length === 0 && people.length === 0) {
+    fail("--require-migration-approval needs --operators or --people");
+  }
+  return { trust, requireAnchor, maxAnchorAgeMs, people, requirePersonSignatures, systems, requireFactSignatures, operators, requireMigrationApproval };
 }
 
 function readStdin(): Promise<string> {
@@ -626,6 +645,59 @@ async function main(): Promise<void> {
       } catch (err) {
         fail((err as Error).message, 1);
       }
+      return;
+    }
+    case "migrate": {
+      if (rest.length === 0 || !flags.flow || !flags.map || !flags.as) {
+        fail("migrate needs <caseId>... --flow new.flow.json --map mapping.json --as <ACTOR_TYPE>");
+      }
+      if (flags.as === AGENT_ACTOR_TYPE || flags.as === "SYSTEM") fail(`a migration is approved by a person or an operator, not ${flags.as}`);
+      const readJson = (path: string, what: string): Record<string, unknown> => {
+        try {
+          const v: unknown = JSON.parse(readFileSync(resolve(path), "utf8"));
+          if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not a JSON object");
+          return v as Record<string, unknown>;
+        } catch (err) {
+          fail(`cannot read ${what} ${path}: ${(err as Error).message}`);
+        }
+      };
+      const newFlow = readJson(flags.flow, "flow");
+      const mapping = readJson(flags.map, "mapping");
+      let notAfter: number | undefined;
+      if (flags["not-after"] !== undefined) {
+        notAfter = Number(flags["not-after"]);
+        if (!Number.isSafeInteger(notAfter)) fail("--not-after takes epoch milliseconds");
+        if (flags.batch !== "true") fail("--not-after is for a batch (--batch)");
+      }
+      const host = await openHost(flags, false);
+      const what = `migrate ${rest.length} case(s) to flow ${String(newFlow.id)}@${String(newFlow.version)}`;
+      const signer = await personSigner(host, flags, rest.join(" "), what);
+      const named = flags.id ? `person:${flags.id}` : undefined;
+      if (signer && named && named !== signer.actorId) fail(`--id names ${named}, but the key is for ${signer.actorId}`);
+      const actorId = signer?.actorId ?? named ?? `person:${process.env.USER ?? "person"}`;
+      if (!/^[A-Za-z0-9._:\-]{1,128}$/.test(actorId)) {
+        fail(`the actor id '${printable(actorId)}' must be 1 to 128 ASCII letters, digits, . _ : or - (pass --id)`);
+      }
+      const r = await host.migrate({
+        caseIds: rest,
+        newFlow,
+        mapping,
+        actor: { type: flags.as, id: actorId },
+        signer,
+        batch: flags.batch === "true",
+        notAfter,
+      });
+      if (r.batch) print(`Signed batch ${r.batch.hash.slice(0, 12)}… over ${r.batch.size} case(s) as ${actorId}.`);
+      let refused = 0;
+      for (const x of r.results) {
+        if (x.ok) {
+          print(printable(`${x.caseId}: migrated, ${x.step.from ?? "?"} → ${x.step.to} (step ${x.step.version})${signer && !r.batch ? `, signed by ${signer.actorId}` : ""}`));
+        } else {
+          refused += 1;
+          print(printable(`${x.caseId}: refused, ${x.code}: ${x.message}`));
+        }
+      }
+      if (refused) process.exitCode = 1;
       return;
     }
     case "export": {

@@ -88,14 +88,14 @@ before(async () => {
   bundle = await recordCorpus();
 });
 
-describe("migration preview (simulated)", () => {
+describe("migration preview (a dry run of the kernel's migrate)", () => {
   it("open cases move; closed ones are left out; next moves follow the new flow on the last recorded facts", () => {
     const flow = withLimit(300);
     const r = previewMigration([bundle], flow, mapping(bundle, flow, identity), wasm, { baselineVerified: true });
     assert.equal(r.format, "mowa.migration-preview/1-draft");
-    assert.equal(r.simulated, true);
+    assert.equal(r.simulated, false, "the kernel has migrate: a dry run, not a simulation");
     assert.equal(r.ok, true);
-    assert.deepEqual(r.totals, { open: 4, moves: 3, movesChanged: 1, attention: 0, refusedUnmapped: 0, refusedTarget: 0, closed: 1, otherFlow: 0 });
+    assert.deepEqual(r.totals, { open: 4, moves: 3, movesChanged: 1, attention: 0, refusedUnmapped: 0, refusedTarget: 0, refusedKernel: 0, closed: 1, otherFlow: 0 });
     const c = byCase(r);
     assert.equal(c["case-m1"].result, "moves", "700 needed a person before and still does");
     assert.equal(c["case-m2"].result, "moves-changed", "450 ran at once; under a 300 limit it would wait for a person");
@@ -107,9 +107,9 @@ describe("migration preview (simulated)", () => {
     assert.equal(c["case-m4"].result, "moves", "already in auto_approved: its entry effect fired when it arrived");
     assert.equal(c["case-m5"], undefined);
     const text = formatMigrationPreview(r).join("\n");
-    assert.match(text, /^PASS \(simulated\): 4 open case\(s\)/);
+    assert.match(text, /^PASS \(dry run\): 4 open case\(s\)/);
     assert.match(text, /PROPOSE_TOOL_CALL {2}AI: auto_approved \+call_tool → AI: proposed \(conditions failed\)/);
-    assert.match(text, /Simulated: nothing is recorded or signed/);
+    assert.match(text, /Dry run of the kernel.s migrate: nothing is recorded or signed, and approvals are not checked/);
   });
 
   it("a state moved into a new state with entry effects or a time guard needs attention; the clock is kept (D9)", () => {
@@ -196,11 +196,14 @@ describe("migration preview (simulated)", () => {
     assert.throws(() => previewMigration([bundle], other, mapping(bundle, other, identity), wasm), /can't change the workflow id/);
   });
 
-  it("notes a format change it can't simulate, skips cases on another flow, and is deterministic", () => {
+  it("the kernel refuses a mapping to another format; cases on another flow are skipped; it is deterministic", () => {
     const flow = withLimit(300);
     const m = { ...mapping(bundle, flow, identity), to: { flowHash: flowHashOf(flow), format: "mowa.record/9" } };
     const a = previewMigration([bundle], flow, m, wasm);
-    assert.match(a.notes[0], /format change is not simulated/);
+    assert.equal(a.totals.refusedKernel, 4);
+    assert.equal(a.cases[0].result, "refused-kernel");
+    assert.match(a.cases[0].reasons[0], /MAPPING_MISMATCH/);
+    assert.equal(a.ok, false);
     assert.deepEqual(previewMigration([bundle], flow, m, wasm), a);
     const fromOther = { ...m, from: { flowHash: flowHashOf(baseFlow), format: "mowa.record/1-draft.1" } };
     assert.equal(previewMigration([bundle], flow, fromOther, wasm).totals.otherFlow, 5);
@@ -221,7 +224,7 @@ describe("mowa-verify migrate-preview", () => {
     const f300 = withLimit(300);
     const ok = run(["--flow", write("f300.json", f300), "--map", write("m300.json", mapping(bundle, f300, identity)), b]);
     assert.equal(ok.status, 0, ok.stderr);
-    assert.match(ok.stdout, /PASS \(simulated\)/);
+    assert.match(ok.stdout, /PASS \(dry run\)/);
 
     const fr = renamed();
     const states = { ...identity, proposed: "awaiting_review" };
@@ -238,5 +241,22 @@ describe("mowa-verify migrate-preview", () => {
     const t = run(["--flow", write("f300c.json", f300), "--map", write("m300c.json", mapping(bundle, f300, identity)), write("tampered.json", tampered)]);
     assert.equal(t.status, 2);
     assert.match(t.stderr, /failed verification/);
+  });
+});
+
+describe("migration preview with a kernel before migrate (simulated)", () => {
+  // A kernel without migrateJson (0.14 and earlier): the move is simulated, with the same results.
+  const older = { ...wasm, migrateJson: undefined };
+  it("gives the same cases as the dry run, marked simulated, and notes a format change it can't simulate", () => {
+    const flow = withLimit(300);
+    const m = mapping(bundle, flow, identity);
+    const sim = previewMigration([bundle], flow, m, older);
+    const dry = previewMigration([bundle], flow, m, wasm);
+    assert.equal(sim.simulated, true);
+    assert.deepEqual(sim.totals, dry.totals);
+    assert.deepEqual(sim.cases.map((c) => [c.sessionId, c.result, c.toState]), dry.cases.map((c) => [c.sessionId, c.result, c.toState]));
+    assert.match(formatMigrationPreview(sim)[0], /^PASS \(simulated\)/);
+    const other = { ...m, to: { flowHash: flowHashOf(flow), format: "mowa.record/9" } };
+    assert.match(previewMigration([bundle], flow, other, older).notes[0], /format change is not simulated/);
   });
 });

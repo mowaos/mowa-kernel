@@ -131,13 +131,14 @@ Exit codes: `0` no unexpected differences, `1` unexpected differences, `2` bad i
 a bundle that failed verification. It shows only changes to the flow. A record holds
 accepted steps only, so it can't show what a looser flow would have let through.
 
-## Migration preview (draft, simulated, from the next release)
+## Migration preview (draft)
 
 `mowa-verify migrate-preview` shows where the **open** cases in your bundles would land
 under a new version of their flow, by an explicit state mapping, and what could happen
 next. It flags cases moved into a state with entry effects or a time guard, and refuses
-unmapped states and terminal targets. It records nothing: the recorded migration step
-comes in a later release. See [docs/migration.md](../../docs/migration.md).
+unmapped states and terminal targets. It records nothing: from 0.15 it is a dry run of
+the kernel's `migrate`, with an older kernel a simulation. See
+[docs/migration.md](../../docs/migration.md).
 
 ```bash
 mowa-verify migrate-preview --flow new.flow.json --map mapping.json bundles/

@@ -31,6 +31,7 @@ import {
   type FlowDefinition,
   type OutboxRecord,
   type OutboxStatus,
+  type SignedMigrationBatch,
   type VerificationBundle,
   type WorkflowSession,
   UnsupportedFormatError,
@@ -318,6 +319,86 @@ export class MowaBrowserHost {
   }
 
   /**
+   * Move an open session to a new version of its flow by an explicit mapping (docs/migration.md,
+   * section 4; since 0.15). The kernel enforces the rules of migration; the approval travels in
+   * `ctx.contextRefs`: a person's signature (`mowa.personKey`, `mowa.personSig`) or an operator
+   * batch (`mowa.migration`), whose signed batch is passed as `migrationBatch` and kept with the
+   * step, so exported bundles carry it. The host does not check the approval; verifiers do.
+   * The new flow must be installed. Runs on the host's main kernel, which also takes sessions
+   * of the format before its own.
+   */
+  async migrateSession(params: {
+    sessionId: string;
+    event: unknown;
+    newFlowHash: string;
+    mapping: Record<string, unknown>;
+    ctx: unknown;
+    migrationBatch?: SignedMigrationBatch;
+  }): Promise<Commit> {
+    const event = validateCanonicalEvent(params.event);
+    const ctx = validateDecisionContext(params.ctx);
+    const named = Object.hasOwn(ctx.contextRefs, "mowa.migration");
+    if (named !== (params.migrationBatch !== undefined)) {
+      throw new ValidationError(
+        "migrationBatch",
+        named ? "required when contextRefs names mowa.migration" : "given, but contextRefs names no mowa.migration"
+      );
+    }
+    const kernel = this.kernel;
+    if (!kernel.canMigrate()) throw new Error(`Kernel ${kernel.getVersion()} has no migrate operation (since 0.15).`);
+
+    return await this.lock.acquire(params.sessionId, async () => {
+      const session = await this.storage.getSession(params.sessionId);
+      if (!session) {
+        throw new Error(`Session '${params.sessionId}' not found.`);
+      }
+
+      const { dedupKey, intentHash } = kernel.dedupKey("MIGRATE", params.sessionId, event);
+      const existing = await this.storage.getIdempotency(dedupKey);
+      if (existing) {
+        if (existing.intentHash && existing.intentHash !== intentHash) {
+          throw new IdempotencyConflictError(dedupKey, existing.intentHash, intentHash);
+        }
+        return existing.commit;
+      }
+
+      const run = async () =>
+        kernel.migrate(
+          session,
+          event,
+          await this.resolveFlow(kernel, session.flowHash),
+          await this.resolveFlow(kernel, params.newFlowHash),
+          params.mapping,
+          ctx
+        );
+      let commit: Commit;
+      try {
+        commit = await run();
+      } catch (err) {
+        if (err instanceof FlowHandleNotFoundError) {
+          this.handles(kernel).delete(session.flowHash);
+          this.handles(kernel).delete(params.newFlowHash);
+          commit = await run();
+        } else {
+          throw err;
+        }
+      }
+
+      await this.storage.atomicCommit(params.sessionId, session.version, commit, {
+        intentHash,
+        inputs: {
+          call: "migrate",
+          event,
+          ctx,
+          mapping: params.mapping,
+          ...(params.migrationBatch ? { migrationBatch: params.migrationBatch } : {}),
+        },
+      });
+      return commit;
+    });
+  }
+
+  /**
    * Export everything needed to verify the given sessions without access to this host
    * (docs/host-contract.md, section 6.1): every step's inputs and commit, and every flow
    * they used. `contextData` is copied into the bundle as given, for the reference data
@@ -333,6 +414,8 @@ export class MowaBrowserHost {
     const flows: Record<string, FlowDefinition> = {};
     const sessions: VerificationBundle["sessions"] = [];
     const effectStatuses: BundleEffectStatus[] = [];
+    const mappings: Record<string, Record<string, unknown>> = {};
+    const migrationBatches: Record<string, SignedMigrationBatch> = {};
 
     for (const sessionId of sessionIds) {
       const session = await this.storage.getSession(sessionId);
@@ -371,10 +454,19 @@ export class MowaBrowserHost {
         }
       }
 
+      for (const step of steps) {
+        if (step.call !== "migrate") continue;
+        const hash = step.commit.audit.mappingHash;
+        if (typeof hash === "string" && step.mapping) mappings[hash] = step.mapping;
+        const ref = step.ctx.contextRefs["mowa.migration"];
+        const batchHash = typeof ref === "string" ? /^batch=([0-9a-f]{64});/.exec(ref)?.[1] : undefined;
+        if (batchHash && step.migrationBatch) migrationBatches[batchHash] = step.migrationBatch;
+      }
+
       sessions.push({
         sessionId,
         steps: steps.map(({ call, event, facts, ctx, commit }) =>
-          call === "start" ? { call, event, ctx, commit } : { call, event, facts, ctx, commit }
+          call === "advance" ? { call, event, facts, ctx, commit } : { call, event, ctx, commit }
         ),
       });
     }
@@ -393,6 +485,8 @@ export class MowaBrowserHost {
       // Omitted when empty, so bundles without anchors or effects are unchanged.
       ...(anchors.length > 0 ? { anchors } : {}),
       ...(effectStatuses.length > 0 ? { effectStatuses } : {}),
+      ...(Object.keys(mappings).length > 0 ? { mappings } : {}),
+      ...(Object.keys(migrationBatches).length > 0 ? { migrationBatches } : {}),
     };
   }
 

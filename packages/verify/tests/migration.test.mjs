@@ -11,7 +11,9 @@ import { dirname, join, resolve } from "node:path";
 import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { MemoryStorage, MowaBrowserHost, WasmKernelBridge } from "../../host-browser/dist/index.js";
 import {
+  buildMigrationBatch,
   canon,
   evaluateMigrations,
   loadReferenceKernels,
@@ -26,11 +28,13 @@ import {
 } from "../dist/index.js";
 import {
   ALICE,
+  baseFlowHash,
   buildBatch,
   casesOf,
   clone,
   mappingFor,
   migrate,
+  newFlow,
   OPERATOR_ID,
   OPS,
   personApproval,
@@ -367,5 +371,60 @@ describe("integrity of migration fields", () => {
     const { bundle } = await migrated();
     const step = stepOf(bundle, "m1");
     assert.equal(createHash("sha256").update(canon(bundle.mappings[step.commit.audit.mappingHash])).digest("hex"), step.commit.audit.mappingHash);
+  });
+});
+
+describe("the browser host's migrateSession (since 0.15)", () => {
+  it("16. migrates by batch and by a person, keeps the batch with the step, and the export verifies", async () => {
+    const host = new MowaBrowserHost(new WasmKernelBridge(wasm), { storage: new MemoryStorage() });
+    const { flowHash } = await host.installFlow(clone(corpus.flows[baseFlowHash]));
+    assert.equal(flowHash, baseFlowHash);
+    // Replay the corpus's starts into this host, then migrate.
+    for (const s of corpus.sessions) {
+      for (const st of s.steps) {
+        if (st.call === "start") await host.startSession({ sessionId: s.sessionId, event: st.event, flowHash, ctx: st.ctx });
+        else await host.advanceSession({ sessionId: s.sessionId, event: st.event, facts: st.facts, ctx: st.ctx });
+      }
+    }
+    const { flowHash: newHash } = await host.installFlow(newFlow);
+    const mapping = mappingFor(D3, D3);
+    const mappingHash = mappingHashOf(mapping);
+    const cases = casesOf(corpus, ["m1", "m3"]);
+    const built = await buildMigrationBatch(cases, { operatorId: OPERATOR_ID, mappingHash, fromFormat: D3, toFormat: D3 });
+    const signed = { batch: built.batch, keyId: OPS.keyId, sig: OPS.sign(built.message) };
+    const event = (id) => ({ id: `${id}-mig`, type: "mowa.migrate", source: "test", caseId: `case-${id}`, timestamp: 200_000, idempotencyKey: `${id}-mig`, actor: operator, payload: {} });
+
+    // The batch must come with a step that names it, and only then.
+    await assert.rejects(
+      host.migrateSession({ sessionId: "m1", event: event("m1"), newFlowHash: newHash, mapping, ctx: { asOf: 200_000, contextRefs: { "mowa.migration": built.refs.m1 } } }),
+      /migrationBatch/
+    );
+    for (const id of ["m1", "m3"]) {
+      await host.migrateSession({ sessionId: id, event: event(id), newFlowHash: newHash, mapping, ctx: { asOf: 200_000, contextRefs: { "mowa.migration": built.refs[id] } }, migrationBatch: signed });
+    }
+    // The same migration again is the same commit (idempotent), not a second step.
+    const again = await host.migrateSession({ sessionId: "m1", event: event("m1"), newFlowHash: newHash, mapping, ctx: { asOf: 200_000, contextRefs: { "mowa.migration": built.refs.m1 } }, migrationBatch: signed });
+    assert.equal(again.newSession.version, 4);
+
+    const prev = (await host.getStorage().getSession("m4")).lastResultHash;
+    const ev4 = { ...event("m4"), actor: alice };
+    await host.migrateSession({
+      sessionId: "m4",
+      event: ev4,
+      newFlowHash: newHash,
+      mapping,
+      ctx: { asOf: 200_000, contextRefs: personApproval()({ sessionId: "m4", event: ev4, mappingHash, prevResultHash: prev }) },
+    });
+
+    const bundle = await host.exportVerificationBundle(["m1", "m2", "m3", "m4"]);
+    assert.deepEqual(Object.keys(bundle.mappings), [mappingHash]);
+    assert.deepEqual(Object.keys(bundle.migrationBatches), [built.hash]);
+    assert.equal(bundle.sessions[0].steps.at(-1).call, "migrate");
+    assert.equal("facts" in bundle.sessions[0].steps.at(-1), false);
+    const r = await verifyBundle(bundle, { ...keys, requireMigrationApproval: true });
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.ok, true);
+    assert.equal(r.migrations.verdict, "APPROVED");
+    assert.deepEqual(r.migrations.batches[0].cases, ["m1", "m3"]);
   });
 });

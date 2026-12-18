@@ -41,8 +41,17 @@ draft.2 for the same inputs. The flow, facts and decision hashes, ids and dedup 
   section 9) in the verifier and the browser host.
 - `spec-hash.ts`: `mappingHashOf`, `migrationSignatureContent`, `migrationLeafContent`.
 
-Not yet: the host has no migration call, and `mowa-mcp verify` has no `--operators`.
-Both follow before 0.15.
+- `@mowaos/host-browser`: `migrateSession` records a migration step on the host's main
+  kernel, keeping the mapping and any signed batch with the step; exports carry
+  `mappings` and `migrationBatches`.
+- `@mowaos/verify`: `buildMigrationBatch` builds an operator batch (tree, leaves, each
+  case's `mowa.migration` value) for the operator to sign. `migrate-preview` is now a dry
+  run of the kernel's `migrate` (`simulated: false`); a case it refuses for another reason
+  is `refused-kernel`, with the kernel's code. With an older kernel it still simulates.
+- `@mowaos/mcp`: `mowa-mcp migrate <caseId>... --flow --map --as [--key] [--batch]
+  [--not-after]`, for people at a terminal; signed per case, or by one operator batch.
+  `mowa-mcp verify` takes `--operators` and `--require-migration-approval`. The Agent
+  Skill lists `migrate` among the commands an agent never runs.
 
 ### Changed
 

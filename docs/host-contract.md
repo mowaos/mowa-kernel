@@ -230,7 +230,8 @@ whose steps include a migration carries `mappings` (each mapping, keyed by its h
 and, for operator-approved steps, `migrationBatches` (each signed batch, keyed by its
 hash, as `{batch, keyId, sig}`). A migration step's `call` is `migrate`; it has no
 `facts`. A step whose `call` is not `migrate` must have `fromFlowHash` and `mappingHash`
-null.
+null. `@mowaos/host-browser` records one with `migrateSession`, which keeps the mapping
+and any signed batch with the step, so its exports carry them.
 
 **Anchors (since 0.7.0, [anchoring.md](anchoring.md)).** A bundle MAY carry an `anchors`
 array. Each anchor proves that an issuer was shown a session's history up to one version,

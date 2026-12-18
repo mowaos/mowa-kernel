@@ -97,7 +97,7 @@ passing:
   flow has approved it and its effect has been confirmed. Proposing a move
   doesn't give you permission.
 - **Don't run the person-side commands:** `mowa-mcp act`, `confirm`, `reject`,
-  `person-key` or `anchors import`. Never set `MOWA_MCP_UNATTENDED` or
+  `migrate`, `person-key` or `anchors import`. Never set `MOWA_MCP_UNATTENDED` or
   `MOWA_PERSON_KEY_PASSPHRASE`.
 - **Don't touch the server's files.** Don't read, edit, create or move:
   - the flow file;

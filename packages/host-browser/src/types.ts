@@ -88,6 +88,10 @@ export interface TransitionAudit {
   factsHash: string;
   actor: ActorRef;
   timestamp: number;
+  /** The flow a migration moved from; null on other steps. Since 0.15 (draft.3); absent before. */
+  fromFlowHash?: string | null;
+  /** The mapping a migration moved by; null on other steps. Since 0.15 (draft.3); absent before. */
+  mappingHash?: string | null;
   prevResultHash?: string | null;
   resultHash: string;
 }
@@ -193,10 +197,21 @@ export interface IdempotencyRecord {
  * `advance` only, exactly as supplied (including facts the flow does not declare).
  */
 export interface StepInputs {
-  call: "start" | "advance";
+  call: "start" | "advance" | "migrate";
   event: CanonicalEvent;
   facts?: DecisionFacts;
   ctx: DecisionContext;
+  /** `migrate` only (since 0.15): the mapping, exactly as supplied. */
+  mapping?: Record<string, unknown>;
+  /** `migrate` only, for an operator-approved step: the signed batch it names in `mowa.migration`. */
+  migrationBatch?: SignedMigrationBatch;
+}
+
+/** An operator's signed batch of migrations (docs/migration.md, section 4.4; since 0.15). */
+export interface SignedMigrationBatch {
+  batch: Record<string, unknown>;
+  keyId: string;
+  sig: string;
 }
 
 /** One committed step: its inputs and the commit they produced. */
@@ -230,8 +245,12 @@ export interface VerificationBundle {
   flows: Record<string, FlowDefinition>;
   sessions: Array<{
     sessionId: string;
-    steps: Array<StepInputs & { commit: Commit }>;
+    steps: Array<Omit<StepInputs, "mapping" | "migrationBatch"> & { commit: Commit }>;
   }>;
+  /** The mappings of migration steps, keyed by `mappingHash` (since 0.15). Present only when there are any. */
+  mappings?: Record<string, Record<string, unknown>>;
+  /** The operator batches migration steps name, keyed by the batch's hash (since 0.15). Present only when there are any. */
+  migrationBatches?: Record<string, SignedMigrationBatch>;
   /** Reference data named in `contextRefs`, or where to obtain it. Supplied by the caller. */
   contextData: Record<string, unknown>;
   /** Anchors for these sessions (docs/anchoring.md, section 5). Present only when there are any. */

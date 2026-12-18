@@ -4,7 +4,7 @@
  * batch of cases. The kernel never checks an approval; the verifier does, against keys it
  * trusts (`--people`, `--operators`), never keys from the bundle.
  */
-import { fromHex, leafHash, verifyInclusion } from "./anchor.js";
+import { fromHex, inclusionPath, leafHash, toHex, treeRoot, verifyInclusion } from "./anchor.js";
 import { isIdentifier, MIGRATION_REF, parseMigrationRef } from "./context-refs.js";
 import { checkSignature, readKey, type KeyMaterial } from "./keys.js";
 import {
@@ -70,6 +70,58 @@ export function migrationBatchMessage(batch: MigrationBatch): Uint8Array {
 /** The bytes of one batch leaf: a case, at the result hash of its latest step. */
 export function migrationLeafBytes(sessionId: string, prevResultHash: string): Uint8Array {
   return utf8.encode(canon(migrationLeafContent(sessionId, prevResultHash)));
+}
+
+/** One case for a batch: the session, at the result hash of its latest step. */
+export interface BatchCase {
+  sessionId: string;
+  prevResultHash: string;
+}
+
+/** An unsigned batch, ready for the operator to sign `message`. */
+export interface BuiltBatch {
+  batch: MigrationBatch;
+  /** `H(batch)`: its key in a bundle's `migrationBatches`. */
+  hash: string;
+  /** The bytes the operator signs. */
+  message: Uint8Array;
+  /** Each case's `mowa.migration` value, by session id. */
+  refs: Record<string, string>;
+}
+
+/**
+ * Build an operator batch over `cases` (migration.md, section 4.4), in the order given,
+ * for the operator to sign. Throws on an empty or duplicated case list, or a malformed batch.
+ */
+export async function buildMigrationBatch(
+  cases: BatchCase[],
+  params: { operatorId: string; mappingHash: string; fromFormat: string; toFormat: string; notAfter?: number }
+): Promise<BuiltBatch> {
+  if (cases.length === 0) throw new Error("A migration batch needs at least one case.");
+  const ids = new Set(cases.map((c) => c.sessionId));
+  if (ids.size !== cases.length) throw new Error("A migration batch lists each case once.");
+  for (const c of cases) {
+    if (!HEX64.test(c.prevResultHash)) throw new Error(`Case '${c.sessionId}': prevResultHash must be 64 lowercase hex.`);
+  }
+  const leaves = cases.map((c) => migrationLeafBytes(c.sessionId, c.prevResultHash));
+  const batch: MigrationBatch = {
+    type: MIGRATION_BATCH_TYPE,
+    operatorId: params.operatorId,
+    mappingHash: params.mappingHash,
+    fromFormat: params.fromFormat,
+    toFormat: params.toFormat,
+    root: toHex(await treeRoot(leaves)),
+    size: cases.length,
+    ...(params.notAfter === undefined ? {} : { notAfter: params.notAfter }),
+  };
+  const problem = batchProblem(batch);
+  if (problem) throw new Error(`Not a valid batch: ${problem}.`);
+  const hash = sha256Hex(batch);
+  const refs: Record<string, string> = {};
+  for (const [i, c] of cases.entries()) {
+    refs[c.sessionId] = `batch=${hash};leaf=${i};path=${(await inclusionPath(i, leaves)).map(toHex).join(".")}`;
+  }
+  return { batch, hash, message: migrationBatchMessage(batch), refs };
 }
 
 /** Why `x` is not a well-formed batch, or null. Unknown fields are refused: the signature would cover them. */
