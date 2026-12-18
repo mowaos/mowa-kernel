@@ -76,6 +76,8 @@ export interface MigrationPreviewReport {
   groups: PreviewGroup[];
   cases: PreviewCase[];
   notes: string[];
+  /** Mapped states the new flow no longer has: old name → new name. Moves into them count as moves into the new name. */
+  renamed: Record<string, string>;
 }
 
 export interface MigrationPreviewOptions {
@@ -120,6 +122,15 @@ function readsStateAge(guard: unknown): boolean {
   const g = guard as { op?: unknown; args?: unknown; guard?: unknown };
   if (g.op === "state_age") return true;
   return Object.values(g).some((v) => (Array.isArray(v) ? v.some(readsStateAge) : typeof v === "object" && readsStateAge(v)));
+}
+
+/**
+ * The old flow's moves with renamed targets translated: a state the new flow no longer has,
+ * listed in the mapping, counts as its mapped state, so a rename isn't a change. A state
+ * both flows have is compared as it is, even if the mapping moves open cases out of it.
+ */
+function throughMapping(moves: PreviewMove[], renamed: Record<string, string>): PreviewMove[] {
+  return moves.map((m) => ("toState" in m.outcome && renamed[m.outcome.toState] !== undefined ? { ...m, outcome: { ...m.outcome, toState: renamed[m.outcome.toState]! } } : m));
 }
 
 /** Every way out of `state` in `flow`, each tried once on the kernel with the first allowed actor. */
@@ -172,6 +183,7 @@ export function previewMigration(
     if (oldNodes[k]!.terminal === true) throw new DiffInputError(`The mapping names state '${k}', which is terminal in the old flow: closed cases don't move.`);
   }
   const oldSimulated = asSimulated(oldFlow);
+  const renamed = Object.fromEntries(Object.entries(map.states).filter(([old]) => !newNodes[old]));
 
   let asOf = options.asOf;
   if (asOf === undefined) {
@@ -226,7 +238,12 @@ export function previewMigration(
       // Decision D9: keep stateEnteredAt and variables, version + 1, no onEnter effects.
       const moved = { ...session, flowHash, workflowVersion: candidate.version, state: target, version: Number(session.version) + 1 };
       const after = movesFrom(moved, candidate, simulated, facts, ctx, asOf, wasm);
+      const mappedBefore = throughMapping(before, renamed);
       const reasons: string[] = [];
+      const gone = before.map((m) => m.eventType).filter((ev) => !after.some((a) => a.eventType === ev));
+      if (target !== fromState && gone.length > 0) {
+        reasons.push(`moving '${fromState}' to '${target}' skips what the case was waiting for: ${gone.join(", ")} no longer possible`);
+      }
       if (target !== fromState && (node.onEnter ?? []).length > 0) reasons.push(`'${target}' has entry effects that a migration does not send: ${node.onEnter!.map((e) => e.kind).join(", ")}`);
       if (target !== fromState && Object.values(node.transitions ?? {}).some((t) => readsStateAge(t.guard))) {
         reasons.push(`'${target}' has a time guard; its clock keeps counting from when the case entered '${fromState}'`);
@@ -235,7 +252,7 @@ export function previewMigration(
       if (reasons.length > 0) {
         result = "attention";
         totals.attention += 1;
-      } else if (canon(before) === canon(after)) {
+      } else if (canon(mappedBefore) === canon(after)) {
         result = "moves";
         totals.moves += 1;
       } else {
@@ -274,6 +291,7 @@ export function previewMigration(
     groups: sorted,
     cases,
     notes,
+    renamed,
   };
 }
 
@@ -292,8 +310,8 @@ export function formatMigrationPreview(r: MigrationPreviewReport): string[] {
     lines.push(`${g.count} × ${g.result}: ${g.fromState} → ${g.toState ?? "stays"}`);
     for (const why of g.reasons) lines.push(`    ${why}`);
     const sample = r.cases.find((c) => c.sessionId === g.cases[0]!.sessionId)!;
-    if (g.result === "moves-changed") {
-      const before = new Map(sample.before.map((m) => [m.eventType, m]));
+    if (g.result === "moves-changed" || g.result === "attention") {
+      const before = new Map(throughMapping(sample.before, r.renamed).map((m) => [m.eventType, m]));
       const after = new Map(sample.after.map((m) => [m.eventType, m]));
       for (const ev of [...new Set([...before.keys(), ...after.keys()])].sort()) {
         const b = before.get(ev);

@@ -81,7 +81,7 @@ the new flow and a mapping, and reports for each **open** case on the mapping's 
 | --- | --- |
 | `moves` | Mapped; the next moves from the new state are the same as from the old one |
 | `moves-changed` | Mapped; the next moves differ: an event gone or new, other actors, or another outcome |
-| `attention` | Mapped into a **different** state that has entry effects (rule 6), or a time guard whose clock carries over (rule 5). A person should look before approving |
+| `attention` | Mapped into a **different** state, and that skips moves the case was waiting for (they're no longer possible), sends no entry effects the state has (rule 6), or carries a time guard's clock over (rule 5). A person should look before approving |
 | `refused-unmapped` | Its state isn't in the mapping. It stays |
 | `refused-target` | The target is missing from the new flow or is terminal. It stays |
 
@@ -92,6 +92,11 @@ the event would do, with the first allowed actor type, the case's **last recorde
 and a chosen time (`asOf`; default: the latest recorded time in the bundles). These are
 hints: a real step uses the facts the host supplies at the time.
 
+**Renamed states.** A mapped state that the new flow no longer has counts as renamed: a
+move into it before compares equal to a move into its mapped state after, so a rename
+alone is not a change. A state both flows have is compared as it is, even when the mapping
+moves open cases out of it. The report lists the renamed states (`renamed`).
+
 **How it is simulated.** The kernel keeps no state, so the preview takes a copy of each
 case's last session, applies rules 5–8 (new `flowHash` and `workflowVersion`, the mapped
 state, `version` + 1, `stateEnteredAt` and `variables` kept) and asks the kernel about the
@@ -100,8 +105,8 @@ as a dry run instead. A format change in `to.format` is noted but not simulated.
 
 The report (`mowa.migration-preview/1-draft`) has `simulated: true`, the old and new flow,
 the kernel, `asOf`, `ok` (false when any case is refused or needs attention), totals,
-groups of cases with the same result, states and reasons, and every case with its moves
-before and after.
+groups of cases with the same result, states and reasons, the renamed states, and every
+case with its moves before and after.
 
 ### Command line
 

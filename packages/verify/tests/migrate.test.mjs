@@ -126,8 +126,41 @@ describe("migration preview (simulated)", () => {
     assert.match(m3.reasons[0], /entry effects that a migration does not send: flag_for_review/);
     assert.match(m3.reasons[1], /clock keeps counting from when the case entered 'proposed'/);
     assert.equal(m3.after.find((m) => m.eventType === "EXPIRE").outcome.refusal, "GUARD_NOT_SATISFIED", "30 s after entering proposed: not yet");
+    assert.equal(byCase(early)["case-m1"].result, "moves-changed", "the renamed state now flags on entry");
+    assert.match(formatMigrationPreview(early).join("\n"), /PROPOSE_TOOL_CALL {2}AI: awaiting_review \(conditions failed\) → AI: awaiting_review \(conditions failed\) \+flag_for_review/, "the rename itself is not a change; the new effect is");
+    assert.equal(early.renamed.proposed, "awaiting_review");
     const late = previewMigration([bundle], flow, mapping(bundle, flow, states), wasm, { asOf: entered + 60_000 });
     assert.equal(byCase(late)["case-m3"].after.find((m) => m.eventType === "EXPIRE").outcome.toState, "waiting", "60 s after entering proposed, not after the migration");
+  });
+
+  it("moving a case past what it was waiting for needs attention, even with no entry effects", () => {
+    const flow = withLimit(300);
+    const states = { waiting: "waiting", proposed: "waiting", auto_approved: "auto_approved" };
+    const r = previewMigration([bundle], flow, mapping(bundle, flow, states), wasm);
+    const m3 = byCase(r)["case-m3"];
+    assert.equal(r.ok, false);
+    assert.equal(m3.result, "attention");
+    assert.deepEqual(m3.reasons, ["moving 'proposed' to 'waiting' skips what the case was waiting for: APPROVE_CALL, REJECT_CALL no longer possible"]);
+    assert.deepEqual(r.renamed, {}, "proposed still exists in the new flow: not a rename");
+    assert.equal(byCase(r)["case-m1"].result, "moves", "a move into proposed stays a move into proposed");
+    const text = formatMigrationPreview(r).join("\n");
+    assert.match(text, /APPROVE_CALL {2}HUMAN: executed \+call_tool → gone/);
+    assert.match(text, /PROPOSE_TOOL_CALL {2}new → AI: /);
+  });
+
+  it("a pure rename is no change; an event dropped from a state the case keeps is a change, not attention", () => {
+    const plain = renamed();
+    delete plain.nodes.awaiting_review.onEnter;
+    plain.version = "renamed-plain";
+    const states = { waiting: "waiting", proposed: "awaiting_review", auto_approved: "auto_approved" };
+    assert.equal(byCase(previewMigration([bundle], plain, mapping(bundle, plain, states), wasm))["case-m1"].result, "moves");
+
+    const noReject = withLimit(500);
+    noReject.version = "no-reject";
+    delete noReject.nodes.proposed.transitions.REJECT_CALL;
+    const r = previewMigration([bundle], noReject, mapping(bundle, noReject, { waiting: "waiting", proposed: "proposed", auto_approved: "auto_approved" }), wasm);
+    assert.equal(byCase(r)["case-m3"].result, "moves-changed");
+    assert.deepEqual(byCase(r)["case-m3"].reasons, []);
   });
 
   it("a state left out of the mapping, or mapped to a missing or terminal state, is refused and stays", () => {

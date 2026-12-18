@@ -50,8 +50,10 @@ the JSON contract or a hash formula, and the entry will say so.
   - **`mowa-verify migrate-preview --flow <new> --map <mapping> <bundles…>`** and
     `previewMigration` / `formatMigrationPreview`, in Node and browsers. For each open
     case it reports `moves`, `moves-changed`, `attention` or a refusal, with the next
-    moves before and after on the last recorded facts. It is simulated and records
-    nothing.
+    moves before and after on the last recorded facts. A case needs attention when moving
+    it to another state skips moves it was waiting for, leaves entry effects unsent or
+    carries a time guard's clock over. A renamed state is not reported as a change. It is
+    simulated and records nothing.
   - The mapping format is `mowa.migration-mapping/1-draft`, and the report format is
     `mowa.migration-preview/1-draft`.
 - **An Agent Skill for `@mowaos/mcp`** ([packages/mcp/skill/SKILL.md](packages/mcp/skill/SKILL.md)).
