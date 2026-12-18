@@ -5,7 +5,7 @@ description: Use when the mowa_* MCP tools (from @mowaos/mcp) are available, or 
 
 # Working through a MO·WA OS approval flow
 
-Checked against `@mowaos/mcp` 0.14.2. If the server's own tool descriptions and
+Checked against `@mowaos/mcp` 0.15.0. If the server's own tool descriptions and
 instructions disagree with this file, follow the server.
 
 This file only gives advice. The server enforces the rules whether or not you
