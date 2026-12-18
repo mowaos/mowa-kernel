@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.15.0 (unreleased)
+## 0.15.0 (2026-12-18)
 
 Record format `mowa.record/1-draft.3`: a new format, so every `resultHash` differs from
 draft.2 for the same inputs. The flow, facts and decision hashes, ids and dedup keys of
