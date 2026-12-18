@@ -23,6 +23,9 @@ This document defines that behaviour for record format `mowa.record/1-draft.2`
 | `dedupKey` | `START` or `ADVANCE`, session id, event | The duplicate-detection key and intent hash (section 7) |
 | `loadFlow` | flow | The flow hash, or the validation errors (flow-spec.md, section 9) |
 
+Planned for 0.15 (record format draft.3, not implemented): a third operation, `migrate`,
+that moves an open session to a new flow version by a mapping (section 12).
+
 `start` and `advance` MUST only run on a flow that passed validation.
 
 ## 2. Inputs
@@ -367,3 +370,67 @@ hashing-spec.md that `@mowaos/verify` ships (`packages/verify/src/spec-hash.ts`,
 TypeScript that shares no code with the kernel). The same vectors, with `vectors/flow-validation.json`, also run against the
 native build (`crates/mowa-wasm/tests/vectors.rs`, part of `cargo test`), so a host that
 links the Rust crates directly reaches the same decisions as one that loads the WASM.
+
+## 12. Migrate (planned for 0.15, format draft.3)
+
+**Draft, not implemented.** No released kernel has this operation. It is specified here
+so a kernel and an independent hasher can be built against it; it may change until 0.15
+ships. The rules it enforces, the mapping and the approval are in
+[migration.md](migration.md); hashes in hashing-spec.md, section 4.8.
+
+`migrate(session, event, oldFlow, newFlow, mapping, ctx)`. `event.type` MUST be
+`mowa.migrate`, and `mapping` MUST be a well-formed `mowa.migration-mapping/1-draft`
+(migration.md, section 3); otherwise the interface refuses the request as `BAD_REQUEST`
+before the kernel runs. There are no facts.
+
+It runs these checks **in this order** and returns the first error:
+
+0. `session.format` is the kernel's record format or the one before it (draft.2 for a
+   draft.3 kernel), else `UNSUPPORTED_FORMAT`.
+1. `event.actor.type` is neither `AI` nor `SYSTEM`, else `MIGRATION_ACTOR`. This is the
+   only place the kernel gives those reserved names a meaning of their own.
+2. `oldFlow.status` is not `DRAFT`, and `newFlow.status` is `ACTIVE`, else
+   `FLOW_NOT_ACTIVE`. `newFlow.effectiveFrom ≤ ctx.asOf`, and `ctx.asOf < newFlow.effectiveTo`
+   when set, else `OUTSIDE_EFFECTIVE_WINDOW`.
+3. `session.workflowId` = `oldFlow.id` = `newFlow.id`, `session.workflowVersion` =
+   `oldFlow.version`, and `newFlow.version` ≠ `oldFlow.version`, else `WORKFLOW_MISMATCH`.
+4. `session.flowHash` = the hash of `oldFlow`, else `FLOW_HASH_MISMATCH`.
+5. `mapping.from.flowHash` = `session.flowHash` and `mapping.to.flowHash` = the hash of
+   `newFlow`; `mapping.from.format`, when set, = `session.format`; `mapping.to.format`, when
+   set, = the kernel's format. Else `MAPPING_MISMATCH`, with the `field` that differs.
+6. Every key of `mapping.states` is a non-terminal node of `oldFlow`, else
+   `MAPPING_INVALID`, with the `state`.
+7. `event.caseId` = `session.caseId`, else `CASE_MISMATCH`.
+8. `ctx.asOf ≥ session.updatedAt`, else `TIME_REGRESSED`.
+9. `session.state` is a node of `oldFlow`, else `UNKNOWN_STATE`; that node is not
+   terminal, else `SESSION_TERMINAL`.
+10. `session.state` is a key of `mapping.states`, else `STATE_NOT_MAPPED`.
+11. The target, `mapping.states[session.state]`, is a node of `newFlow` and not terminal,
+    else `MIGRATION_TARGET`, with `reason` `missing` or `terminal`.
+
+Then it builds the commit:
+
+- **Session:** a copy of the input session with `format` = the kernel's format,
+  `workflowVersion` = `newFlow.version`, `flowHash` = the hash of `newFlow`, `state` = the
+  target, `version` = `session.version + 1` (`VERSION_OVERFLOW` if that does not fit) and
+  `updatedAt` = `ctx.asOf`. `stateEnteredAt` and `variables` are unchanged, even when the
+  state's name changes.
+- **Facts:** none. The facts hash is computed over `{"facts": {}}`.
+- **Effects:** none. The target's `onEnter` list is not emitted.
+- **Audit:** as for `advance` (section 8), with `resolvedKey` = `null`, `guardFailed` =
+  `false`, `workflowVersion` and `flowHash` of the new flow, `fromFlowHash` = the hash of
+  `oldFlow` and `mappingHash` = the mapping's hash. On `start` and `advance` steps of
+  draft.3, `fromFlowHash` and `mappingHash` are `null`.
+- **Concurrency predicate:** `expectedSessionVersion` = `session.version`.
+- **Duplicate key:** `dedupKey` with `op` = `"migrate"` (section 7; the `dedupKey`
+  operation takes `MIGRATE`).
+
+New error codes:
+
+| Code | Details | Cause |
+| --- | --- | --- |
+| `MIGRATION_ACTOR` | `actor` | An `AI` or `SYSTEM` actor tried to migrate |
+| `MAPPING_MISMATCH` | `field` | The mapping names other flows or formats than the session and flows given |
+| `MAPPING_INVALID` | `state` | A mapping key is not a non-terminal state of the old flow |
+| `STATE_NOT_MAPPED` | `state` | The session's state is not in the mapping |
+| `MIGRATION_TARGET` | `state`, `reason` | The target state is missing from the new flow (`missing`) or is terminal (`terminal`) |

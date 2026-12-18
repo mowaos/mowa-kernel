@@ -10,6 +10,12 @@ the JSON contract or a hash formula, and the entry will say so.
 
 - `mowa-mcp try` ends with a dim sign-off line, `-- --- .-- .- --- ...`, only when its
   output is a terminal and `NO_COLOR` is unset. Piped output and `serve` are unchanged.
+- Specs: the draft design of the recorded migration step, planned for 0.15 and not
+  implemented. It covers the `migrate` operation and its checks (kernel-spec.md,
+  section 12), record format `mowa.record/1-draft.3` and its hashes (hashing-spec.md,
+  sections 4.8 and 9.1), approval by a person or a signed operator batch, the
+  `mowa.migration` reference (context-refs.md, section 9) and the verifier's checks
+  (migration.md, section 4). No code changes.
 - Playground: while the badge says "Loading…", it pulses slowly. The pulse runs only
   under `prefers-reduced-motion: no-preference`, and stops once the badge shows a result;
   the self-test checks both.

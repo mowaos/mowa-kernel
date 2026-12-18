@@ -23,7 +23,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 | `mowa.trigger` | `timer:<rule>`, `auto:<rule>` or `system:<source>` | What caused a `SYSTEM` step (section 6) |
 | `mowa.auth` | `token`, `link=<prefix>;by=<actor id>`, `terminal` or `signature` | How the host authenticated the actor (section 6) |
 | `mowa.personKey`, `mowa.personSig` | As [person-signatures.md](person-signatures.md), section 2 | A person's signature on the step |
-| `mowa.migration` | Reserved. Defined by a later release | Moving a running case to a new flow version or record format |
+| `mowa.migration` | `batch=<hash>;leaf=<index>;path=<hashes joined by .>`. Planned for 0.15 (section 9) | An operator batch approving this migration step |
 
 A name that starts with `mowa.` and is not in this table is `MALFORMED`. So is a
 reserved name whose value breaks its grammar.
@@ -154,3 +154,21 @@ For every step:
 The report summarises `SYSTEM` steps by trigger and rule, and lists policies named but
 not supplied. Under `--require-fact-signatures`, every fact whose source has a key in
 `--systems` must carry a valid signature, or the verdict fails.
+
+## 9. Migration batches (planned for 0.15)
+
+**Draft, not implemented** ([migration.md](migration.md), section 4.4). On a migration step
+approved by an operator, `mowa.migration` names the batch and proves the case is in it:
+
+```
+mowa.migration = batch=<H(batch)>;leaf=<index>;path=<hash>.<hash>…
+```
+
+- `batch` is the key of the batch in the bundle's `migrationBatches`.
+- `leaf` is the case's leaf index, decimal (section 2).
+- `path` is the inclusion path from that leaf to the root (RFC 9162, section 2.1.3.1), each
+  64 lowercase hex, joined by `.`. For a batch of one it is empty: `path=`.
+
+All three fields are required, in this order. A step carries `mowa.migration` or a
+person's signature, never both (`MALFORMED`). Until a release implements migration, a
+verifier treats `mowa.migration` as `MALFORMED` on any step, as it does today.

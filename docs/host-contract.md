@@ -225,6 +225,11 @@ kernel release that recorded them.
 keyed by that hash ([context-refs.md](context-refs.md), section 3). A host SHOULD
 include them, so a verifier can check which policy was in force.
 
+**Migrations (planned for 0.15, [migration.md](migration.md), section 4).** A bundle
+whose steps include a migration will carry `mappings` (each mapping, keyed by its hash)
+and, for operator-approved steps, `migrationBatches` (each signed batch, keyed by its
+hash). A migration step's `call` will be `migrate`; it has no `facts`.
+
 **Anchors (since 0.7.0, [anchoring.md](anchoring.md)).** A bundle MAY carry an `anchors`
 array. Each anchor proves that an issuer was shown a session's history up to one version,
 no later than a given time, so a bundle that has been cut short or rebuilt fails. The
@@ -254,8 +259,9 @@ When a release introduces a new format, a host keeps its running cases where the
   started them.
 
 Moving a running case to a new format, like moving it to a new flow version, is a
-recorded step of its own, planned for a later release. Until then a case finishes on
-the format it started under.
+recorded step of its own, planned for 0.15 ([migration.md](migration.md), section 4):
+a draft.3 kernel's `migrate` moves a draft.2 session to draft.3 and a new flow in one
+step. Until then a case finishes on the format it started under.
 
 **In practice, from 0.14.** `@mowaos/kernel` ships the latest draft.1 kernel next to
 its own draft.2 kernel, each checked against a SHA-256 pinned in the package.

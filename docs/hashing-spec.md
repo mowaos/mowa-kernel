@@ -178,6 +178,34 @@ record, as `commit.kernelVersion` (kernel-spec.md, section 8), outside every has
 release that changes no decision changes no hash. (Up to 0.12.0 the audit record held
 `kernelVersion`, so every release changed every `resultHash`.)
 
+### 4.8 Migration (planned for draft.3)
+
+**Draft, not implemented** (kernel-spec.md, section 12; migration.md, section 4). Under
+draft.3 the formulas of sections 4.1–4.7 are unchanged, and:
+
+- **The audit record** of every step gains two fields, `fromFlowHash` and `mappingHash`:
+  64 lowercase hex on a migration step, `null` on `start` and `advance`. `resultHash`
+  covers them through `audit'` (section 4.7).
+- **`mappingHash`** = `H(mapping)`, the canonical JSON of the mapping exactly as supplied:
+  optional fields left out stay out.
+- **`dedupKey`** of a migration takes `op` = `"migrate"` (section 4.6).
+- **`decisionHash`** of a migration uses the new flow's `workflowVersion` and `flowHash`,
+  and the facts hash of `{"facts": {}}`.
+
+The approval structures are signed, not chained; their bytes are canonical JSON:
+
+```
+person approval  {type: "mowa.migration-signature/1", eventHash, mappingHash, prevResultHash, sessionId}
+batch            {type: "mowa.migration-batch/1", operatorId, mappingHash, fromFormat, toFormat, root, size, notAfter?}
+batch key        H(batch)
+leaf             {type: "mowa.migration-leaf/1", sessionId, prevResultHash}
+leaf hash        SHA-256(0x00 || leaf bytes)
+node hash        SHA-256(0x01 || left || right)
+```
+
+`notAfter` is an integer when present and absent otherwise, never `null`. The tree and its
+inclusion paths are those of anchors (anchoring.md, section 3; RFC 9162, section 2.1).
+
 ## 5. The audit chain
 
 Each commit's audit record points to the one before it:
@@ -241,7 +269,8 @@ publishes the binary's SHA-256 in `SHA256SUMS`.
 
 Every session and every audit record names its **record format** in a `format` field,
 with the same value. A session keeps the format it started with for its whole life, as
-it keeps its flow hash.
+it keeps its flow hash, until a recorded migration moves it (planned for draft.3,
+section 4.8).
 
 A format fixes everything that decides what the kernel computes: the formulas of this
 document, canonical JSON (section 2), the serialisation rules (section 3), the
@@ -253,6 +282,7 @@ any of them is a new format, never a change within one.
 | (none) | 0.5.0 to 0.12.0 | Before formats. The audit record held `kernelVersion`; replay needs that exact release |
 | `mowa.record/1-draft.1` | 0.13 | Draft, replaced by draft.2. Open sessions finish on the latest 0.13 release (section 9.3) |
 | `mowa.record/1-draft.2` | 0.14 | Draft. May be replaced before 1.0 |
+| `mowa.record/1-draft.3` | 0.15 (planned) | Draft, not released. Adds migration (section 4.8) |
 | `mowa.record/1` | 1.0 | Frozen at 1.0 |
 
 Draft.2 differs from draft.1 in three ways, and in nothing else:
@@ -262,6 +292,14 @@ Draft.2 differs from draft.1 in three ways, and in nothing else:
   (section 4.4);
 - a guard may use `fact_compare`, `asof_compare` and `state_age`, which add the errors
   `INVALID_FACT_VALUE` and `GUARD_OVERFLOW` (kernel-spec.md, section 9).
+
+Draft.3, as planned, differs from draft.2 in these ways, and in nothing else:
+
+- the audit record has `fromFlowHash` and `mappingHash` on every step (section 4.8);
+- the operation `migrate` (kernel-spec.md, section 12), with its error codes;
+- a session's `format` changes, from draft.2 or draft.3 to draft.3, by `migrate` only.
+  Section 9.3's "a kernel writes exactly one format" still holds: a draft.3 kernel writes
+  only draft.3, and reads a draft.2 session only in `migrate`.
 
 Labels follow the `mowa.<thing>/<n>` style of the other typed structures
 (`mowa.verification-bundle/1`, `mowa.anchor-leaf/1`). A `-draft.<n>` suffix marks a

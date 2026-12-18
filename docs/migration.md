@@ -5,9 +5,10 @@ flow. Two parts:
 - **The migration preview** (section 5) is in `@mowaos/verify` from the next release
   (`mowa-verify migrate-preview`, and `previewMigration` for scripts and browsers). It is
   simulated: it records nothing.
-- **The recorded migration step** (sections 2–4) is planned for a later release. It will
-  add a third kernel operation next to `start` and `advance`, and a new record format.
-  Until then, a session stays on the flow it started with.
+- **The recorded migration step** (sections 2–4) is planned for 0.15. Section 4 is its
+  draft design: a third kernel operation next to `start` and `advance`, record format
+  `mowa.record/1-draft.3`, and approval by a person or an operator batch. Until then, a
+  session stays on the flow it started with.
 
 The mapping and report are draft formats and may change before 1.0. Like hashing-spec.md,
 this document uses MUST, SHOULD and MAY as in RFC 2119.
@@ -65,12 +66,141 @@ A migration:
 No other field is allowed. The same mapping is what the preview reads and what the
 recorded step will approve, so a person previews exactly what they approve.
 
-## 4. The recorded step (planned)
+## 4. The recorded step (planned for 0.15)
 
-Not specified yet. It will define the operation's inputs and outputs, the record format
-it writes, who may approve a migration (a person per case, or an operator for a batch of
-cases), what the approval signs, and the verifier's checks. The rules in section 2 and the
-mapping in section 3 are fixed inputs to that design.
+**Draft, not implemented.** This section fixes the design so the kernel, the independent
+hasher and the verifier can be built against it. It may change until 0.15 ships; the
+release that implements it moves the normative text of section 4.2 into kernel-spec.md.
+Until then no kernel records a migration.
+
+### 4.1 Overview
+
+Release 0.15 adds a third kernel operation, `migrate`, and record format
+`mowa.record/1-draft.3` (hashing-spec.md, sections 4.8 and 9.1). `migrate` moves one open
+session to a new flow by a mapping, as a normal chained step, and enforces rules 1–8
+itself, so a verifier's replay enforces them too. The kernel never checks an approval: the
+approval travels in the step's `contextRefs`, which `decisionHash` covers, and the
+verifier checks it (section 4.5).
+
+A draft.3 kernel's `migrate` also accepts a **draft.2** session: that is how an open
+draft.2 case reaches a fixed flow, and draft.3, in one step. Nothing else of draft.2 is
+read by a draft.3 kernel; `advance` stays strict (kernel-spec.md, section 4, check 0).
+
+### 4.2 The operation
+
+`migrate(session, event, oldFlow, newFlow, mapping, ctx)`; kernel-spec.md, section 12,
+gives the checks, their order and the commit. In short:
+
+- **The event** is a normal event (kernel-spec.md, section 2.1) of type `mowa.migrate`.
+  Its actor is the person or operator who approved; actor types `AI` and `SYSTEM` are
+  refused (`MIGRATION_ACTOR`): agents propose, they never migrate. The kernel reads no
+  payload.
+- **No facts.** The step's facts hash is that of `{"facts": {}}`, as for `start`.
+- **The commit:** the session moves to the new flow (`flowHash`, `workflowVersion`), the
+  mapped state and the kernel's format, with `version` + 1 and `stateEnteredAt` and
+  `variables` kept. The outbox is empty. The audit record names the old flow
+  (`fromFlowHash`) and the mapping (`mappingHash`); `resultHash` covers both.
+
+**The mapping hash** is the SHA-256 of the mapping's canonical JSON, exactly as supplied:
+optional fields that are left out stay out (hashing-spec.md, section 4.8).
+
+### 4.3 Approval
+
+Every migration step carries exactly one approval, in `ctx.contextRefs`:
+
+| Approval | References | Signed structure |
+| --- | --- | --- |
+| A person, for one case | `mowa.personKey`, `mowa.personSig` ([person-signatures.md](person-signatures.md)) | `mowa.migration-signature/1`, below |
+| An operator, for a batch of cases | `mowa.migration` ([context-refs.md](context-refs.md), section 9) | `mowa.migration-batch/1`, section 4.4 |
+
+A step that carries both, or neither, has no valid approval. A step that carries both is
+`MALFORMED`.
+
+**A person's approval** signs, in canonical JSON:
+
+```json
+{"eventHash":"<eventHash>","mappingHash":"<mappingHash>","prevResultHash":"<resultHash of the previous step>","sessionId":"<session id>","type":"mowa.migration-signature/1"}
+```
+
+It is `mowa.person-signature/2` with the mapping added: an event payload holds integers
+only, so the event hash cannot name the mapping, and without `mappingHash` a host could
+apply a signed migration with another mapping. Keys, `keyId` and the `person:` actor rule
+are as for person signatures, from `--people`.
+
+### 4.4 Operator batches
+
+An operator approves many cases with one signature. The batch, in canonical JSON:
+
+```json
+{"fromFormat":"mowa.record/1-draft.2","mappingHash":"<64 hex>","notAfter":1767225600000,"operatorId":"operator:ops","root":"<64 hex>","size":3,"toFormat":"mowa.record/1-draft.3","type":"mowa.migration-batch/1"}
+```
+
+| Field | Rule |
+| --- | --- |
+| `operatorId` | The operator, by the identifier rule (flow-spec.md, section 2). The verifier looks up its key by this id, so the id is covered by the signature. Each migration step's `event.actor.id` MUST equal it |
+| `mappingHash` | The mapping every case in the batch moves by |
+| `fromFormat`, `toFormat` | The record format of the cases before and after |
+| `root`, `size` | The root and leaf count of the tree over the cases. `size` ≥ 1 |
+| `notAfter` | Optional, epoch milliseconds. A migration step whose decision time (`audit.timestamp`) is later does not count as approved by the batch |
+
+**Leaves.** One per case, in canonical JSON:
+`{"prevResultHash":"<64 hex>","sessionId":"<session id>","type":"mowa.migration-leaf/1"}`.
+`prevResultHash` is the result hash of the case's latest step when the batch was built, so
+a case that moved on since cannot use the batch (rule 8). The tree is the one anchors use
+(RFC 9162, section 2.1; [anchoring.md](anchoring.md), section 3): leaf hash
+`SHA-256(0x00 ‖ leaf bytes)`, node hash `SHA-256(0x01 ‖ left ‖ right)`. Leaf order is the
+operator's choice.
+
+**In the bundle.** The verification bundle carries the batches its steps name, keyed by
+`H(batch)` (host-contract.md, section 6.1):
+
+```json
+"migrationBatches": { "<H(batch)>": { "batch": {"…": "as above"}, "keyId": "<64 hex>", "sig": "<base64>" } }
+```
+
+`sig` signs the batch's canonical JSON, with the key's algorithm (hashing-spec.md,
+section 11). Each step names its batch, its leaf and the inclusion path in `mowa.migration`
+(context-refs.md, section 9). For a batch of one the path is empty.
+
+**`notAfter`.** Without it, a batch stays usable for every case it lists until that case
+takes another step. With it, the approval ends at a known time. `audit.timestamp` is the
+host's decision time, which the kernel only requires not to go backwards; an anchor over
+the step bounds it from outside (anchoring.md).
+
+### 4.5 What a verifier checks
+
+For each step whose audit record has a non-null `fromFlowHash`:
+
+1. **Replay.** The bundle holds both flows (`flows`) and the mapping (`mappings`, keyed by
+   `mappingHash`). The mapping hashes to the audit's `mappingHash`. The step replays with
+   `migrate` on the reference kernel of draft.3, and the commit matches.
+2. **The approval** (section 4.3):
+   - **person:** the signature over `mowa.migration-signature/1` verifies with the key
+     `--people` trusts for the actor id;
+   - **operator batch:** the batch is in `migrationBatches`; its signature verifies with
+     the key `--operators` trusts for `operatorId` and `keyId`; `event.actor.id` equals
+     `operatorId`; the batch's `mappingHash` equals the audit's; `fromFormat` equals the
+     previous step's format and `toFormat` the step's; the leaf built from the step's
+     `sessionId` and `prevResultHash` is at `leaf` in the tree by `path`, with the batch's
+     `root` and `size`; `notAfter`, if set, is not before `audit.timestamp`.
+3. **Report:** each batch once, as one decision covering `size` cases, with the cases this
+   bundle holds; each person-approved migration as a signed step.
+4. **Verdict:** a migration step without a valid approval is reported. Under
+   `--require-migration-approval` it fails. A signature by an operator or person the
+   verifier has no key for is `UNTRUSTED`: not a failure, and not evidence.
+
+Operator keys come only from the verifier's own configuration: `--operators <file>`, one
+`<operatorId>=[<algorithm>:]<base64 public key>` per line (hashing-spec.md, section 11.2),
+or `--operators <id>=<key>` (repeatable). They are a separate list from `--people`: an
+operator approving a batch is a different trust decision from a person acting on a case.
+
+### 4.6 Limits
+
+- A command-line tool SHOULD warn above 10,000 cases in one batch, to keep paths short;
+  the format sets no limit.
+- No agent tool migrates. A read-only preview tool may come later.
+- `stateEnteredAt` carries over by rule 5, so a time guard may be due at once after a
+  migration. The preview flags these cases (section 5).
 
 ## 5. The preview
 
@@ -127,6 +257,8 @@ refused or needs attention, 2 bad input or a bundle failed verification.
 
 ## 7. Open items
 
-- The recorded migration step (section 4).
+- Implementing the recorded migration step (section 4), in 0.15.
+- Whether flows should be barred from using event types that start with `mowa.`, which
+  the migration event uses.
 - Whether `attention` should also cover a target state with fewer allowed actor types.
 - A playground view.
