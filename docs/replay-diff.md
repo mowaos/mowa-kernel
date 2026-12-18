@@ -226,9 +226,9 @@ whether verification was included ([benchmarks.md](benchmarks.md)).
 
 ## 9. Open items
 
-- **A migration preview:** continue open cases from a mapped state under a new flow,
-  instead of re-running them from `start`. To be designed with the recorded migration
-  operation.
+The migration preview, which continues open cases from a mapped state instead of
+re-running them, is specified in [migration.md](migration.md).
+
 - **A static flow comparison:** which transitions, guards and effects differ between
   two flows, with no corpus.
 - Whether the expectations file should also match on effects.

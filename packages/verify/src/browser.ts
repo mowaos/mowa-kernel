@@ -16,6 +16,7 @@ export * from "./context-refs.js";
 export * from "./format.js";
 export * from "./options.js";
 export * from "./diff.js";
+export * from "./migrate.js";
 export { jsonEqual, verifyBundleWith } from "./verify-core.js";
 
 export async function verifyBundle(
