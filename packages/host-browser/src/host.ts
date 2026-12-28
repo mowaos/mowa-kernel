@@ -32,6 +32,7 @@ import {
   type OutboxRecord,
   type OutboxStatus,
   type SignedMigrationBatch,
+  StaleSessionError,
   type VerificationBundle,
   type WorkflowSession,
   UnsupportedFormatError,
@@ -257,12 +258,19 @@ export class MowaBrowserHost {
 
   /**
    * Advance an existing workflow session.
+   *
+   * `expectedResultHash` is the session's `lastResultHash` as the caller last saw it. It is
+   * compared under the session lock, on the snapshot the step is decided on, so a step that
+   * another caller recorded in between is always noticed (`StaleSessionError`). Comparing it
+   * before this call leaves a gap. A repeat of a recorded request (same idempotency key)
+   * still returns the stored commit.
    */
   async advanceSession(params: {
     sessionId: string;
     event: unknown;
     facts?: unknown;
     ctx: unknown;
+    expectedResultHash?: string;
   }): Promise<Commit> {
     const event = validateCanonicalEvent(params.event);
     const ctx = validateDecisionContext(params.ctx);
@@ -286,6 +294,12 @@ export class MowaBrowserHost {
           throw new IdempotencyConflictError(dedupKey, existing.intentHash, intentHash);
         }
         return existing.commit;
+      }
+
+      // The caller's view must still hold. The commit's version check covers writers that do not share this lock.
+      const actual = session.lastResultHash ?? null;
+      if (params.expectedResultHash !== undefined && params.expectedResultHash !== actual) {
+        throw new StaleSessionError(params.sessionId, params.expectedResultHash, actual);
       }
 
       // 3. Resolve pinned flow handle (reloading from IDB if evicted)

@@ -14,6 +14,7 @@ import {
   KernelExecutionError,
   MowaBrowserHost,
   OutboxDispatcher,
+  StaleSessionError,
   ValidationError,
   WasmKernelBridge,
   type ActorRef,
@@ -243,7 +244,7 @@ export class AgentHost implements McpHost {
       const code = details?.error?.code ?? err.status;
       return { ok: false, code, message: describe(code, details), details: details?.error ?? details, current };
     }
-    if (err instanceof CasConflictError) {
+    if (err instanceof StaleSessionError || err instanceof CasConflictError) {
       return { ok: false, code: "STALE", message: "Someone else acted on this case at the same moment. Read it again.", current };
     }
     if (err instanceof ValidationError) {
@@ -328,10 +329,14 @@ export class AgentHost implements McpHost {
         event,
         facts: { facts },
         ctx: { asOf: event.timestamp, contextRefs },
+        // Checked again under the case's lock: the check above only answers early. A signature
+        // covers the state it was made on, so a signed step needs that state too.
+        expectedResultHash: params.expect ?? (params.signer ? (session.lastResultHash ?? undefined) : undefined),
       });
       return this.committed(commit, params.actor.type, params.meta);
     } catch (err) {
-      return this.refusal(err, current);
+      const raced = err instanceof StaleSessionError || err instanceof CasConflictError;
+      return this.refusal(err, raced ? ((await this.getCase(params.caseId, params.actor.type)) ?? current) : current);
     }
   }
 

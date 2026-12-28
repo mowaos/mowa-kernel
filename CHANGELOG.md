@@ -4,6 +4,27 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+No change to any hash, record format, flow or kernel decision.
+
+### Fixed
+
+- **`expect` holds under concurrency** (`@mowaos/mcp`): `AgentHost.propose` compared it
+  before taking the case's lock, so two proposals sent at once with the same `expect` could
+  both be recorded when the move was also possible from the state it led to. One is now
+  recorded, and the other is refused as `STALE`, also across processes on one database.
+- A person's signed step is recorded only on the state its signature covers. Before, a step
+  recorded at the same moment could come between, and the signature then failed verification.
+- A `STALE` refusal after a race returns the case as it is now, not as it was before.
+
+### Added
+
+- `@mowaos/host-browser`: `advanceSession` takes an optional `expectedResultHash`, compared
+  under the session lock, and throws the new `StaleSessionError` when it no longer holds.
+- Host conformance test 24 covers this for every storage adapter. The MCP conformance suite
+  also sends two proposals at once.
+
 ## 0.15.0 (2026-12-18)
 
 Record format `mowa.record/1-draft.3`: a new format, so every `resultHash` differs from

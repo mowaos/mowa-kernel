@@ -464,6 +464,41 @@ describe("storage", () => {
     assert.equal(results.find((r) => !r.ok).code, "STALE");
     assert.equal((await a.storage.getSteps(caseId)).length, 2, "one start, one proposal: the case never forks");
   });
+
+  it("'expect' holds for simultaneous proposals on a move that returns to the same state, in one process or two", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { loadKernel } = await import("@mowaos/kernel");
+    const { AgentHost } = await import("../dist/index.js");
+    const kernel = await loadKernel();
+    const flow = {
+      id: "test.notes", version: "1", status: "ACTIVE", startNode: "open", startActors: ["AI"], effectiveFrom: 0,
+      nodes: {
+        open: { id: "open", type: "t", tier: "T1", transitions: { NOTE: { to: "open", allowedActors: ["AI", "HUMAN"] }, CLOSE: { to: "closed", allowedActors: ["HUMAN"] } } },
+        closed: { id: "closed", type: "t", tier: "T0", terminal: true },
+      },
+    };
+    const file = join(mkdtempSync(join(tmpdir(), "mowa-mcp-")), "notes.db");
+    const a = await AgentHost.open({ db: new DatabaseSync(file), kernel, flow });
+    const b = await AgentHost.open({ db: new DatabaseSync(file), kernel });
+    const actor = { type: "AI", id: "ai:notes" };
+    for (const second of [a, b]) {
+      const { caseId, expect } = (await a.startCase({ actor })).case;
+      const note = (host, n) => host.propose({ caseId, event: "NOTE", actor, expect, payload: { n } });
+      const results = await Promise.all([note(a, 1), note(second, 2)]);
+      assert.deepEqual(results.map((r) => r.ok).sort(), [false, true]);
+      const refused = results.find((r) => !r.ok);
+      assert.equal(refused.code, "STALE");
+      assert.equal(refused.current.version, 1, "the refusal shows the case as it is now");
+      assert.equal((await a.storage.getSteps(caseId)).length, 2);
+    }
+
+    // A person's signature covers the state they acted on, so it holds that state even without 'expect'.
+    const { caseId } = (await a.startCase({ actor })).case;
+    const alice = { type: "HUMAN", id: "person:alice" };
+    const signer = { actorId: alice.id, keyId: "0".repeat(64), sign: () => Buffer.alloc(64).toString("base64") };
+    const signed = await Promise.all([1, 2].map((n) => a.propose({ caseId, event: "NOTE", actor: alice, signer, payload: { n } })));
+    assert.deepEqual(signed.map((r) => (r.ok ? "OK" : r.code)).sort(), ["OK", "STALE"]);
+  });
 });
 
 describe("first run: try, verify, serve --example", () => {
