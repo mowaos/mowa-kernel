@@ -4,9 +4,12 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## Unreleased
+## 0.15.1 (unreleased)
 
-No change to any hash, record format, flow or kernel decision.
+A fix within record format `mowa.record/1-draft.3`: no hash, record format, flow or kernel
+decision changes, and the kernel code is unchanged. Bundles recorded by 0.15.0 verify
+unchanged. Every crate and package moves to 0.15.1, as all share one version; the changes
+are in `@mowaos/mcp` and `@mowaos/host-browser`.
 
 ### Fixed
 
