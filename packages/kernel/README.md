@@ -10,7 +10,7 @@ npm install @mowaos/kernel
 import { loadKernel } from "@mowaos/kernel";
 
 const kernel = await loadKernel();
-kernel.kernelVersion(); // "0.15.1"
+kernel.kernelVersion(); // "0.15.2"
 kernel.recordFormat(); // "mowa.record/1-draft.3"
 ```
 

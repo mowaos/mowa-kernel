@@ -4,6 +4,25 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## 0.15.2 (unreleased)
+
+A packaging fix within record format `mowa.record/1-draft.3`: no hash, record format, flow or
+kernel decision changes, and the kernel code is unchanged. Bundles recorded by 0.15.0 and
+0.15.1 verify unchanged. Every crate and package moves to 0.15.2, as all share one version.
+
+### Fixed
+
+- `@mowaos/verify` ships the released kernel binary again. The `.wasm` in 0.15.1 was a local
+  build: same source and same results, but other embedded file paths, so its SHA-256
+  (`ba6fb514…`) is not the one in the release's `SHA256SUMS` (`1c084206…`).
+- The WASM build gives the same binary with and without Rust's `rust-src` component, and
+  no longer packages an earlier build when Cargo is configured to build outside `target/`.
+
+### Added
+
+- `npm publish` of `@mowaos/kernel` and `@mowaos/verify` stops unless the package's `.wasm`
+  is the one in the GitHub Release.
+
 ## 0.15.1 (2026-12-29)
 
 A fix within record format `mowa.record/1-draft.3`: no hash, record format, flow or kernel
