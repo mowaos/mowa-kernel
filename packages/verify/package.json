@@ -1,6 +1,6 @@
 {
   "name": "@mowaos/verify",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "type": "module",
   "description": "Independent CLI and library to verify MO·WA OS verification bundles via WASM replay and pure-JS canonical hashing",
   "author": "Bruce Gardiner (ScrAtcH)",
@@ -35,6 +35,7 @@
   "scripts": {
     "build": "tsc && node scripts/copy-wasm.mjs",
     "pretest": "npm run build",
+    "prepublishOnly": "node ../../scripts/check-publish-wasm.mjs",
     "test": "node --test tests/verify.test.mjs tests/anchor.test.mjs tests/person.test.mjs tests/refs.test.mjs tests/corpus.test.mjs tests/diff.test.mjs tests/migrate.test.mjs tests/migration.test.mjs"
   },
   "repository": {
