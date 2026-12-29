@@ -26,6 +26,7 @@
   "scripts": {
     "build": "node scripts/copy-wasm.mjs && tsc",
     "pretest": "npm run build",
+    "prepublishOnly": "node ../../scripts/check-publish-wasm.mjs",
     "test": "node --test tests/kernel.test.mjs"
   },
   "repository": {

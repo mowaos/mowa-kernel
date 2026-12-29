@@ -37,7 +37,7 @@ Bundles recorded by 0.12.0 or earlier carry no format, and verify only with the 
    6. `mowa-kernel`
 
    Use `cargo publish --locked -p <crate>`. Only `mowa-canon` can be dry-run before the others exist, and `mowa-anchor` once `mowa-canon` is published.
-5. **npm.** In each package folder, run `npm test`, which builds the package first. Then run `npm publish --access public`. Publishing does not build anything itself, so publish only what the tests just built. Order: `@mowaos/kernel`, `@mowaos/host-browser`, `@mowaos/verify`, `@mowaos/mcp`. `@mowaos/mcp` pins `@mowaos/verify` exactly, so `verify` must be live first. A version can never be published twice. If one is wrong, release a new version.
+5. **npm.** In each package folder, run `npm test`, which builds the package first. Then run `npm publish --access public`. Publishing does not build anything itself, so publish only what the tests just built. For `@mowaos/kernel` and `@mowaos/verify`, `npm publish` first checks that the package's `.wasm` is the one in the GitHub Release, and stops if it is not. Order: `@mowaos/kernel`, `@mowaos/host-browser`, `@mowaos/verify`, `@mowaos/mcp`. `@mowaos/mcp` pins `@mowaos/verify` exactly, so `verify` must be live first. A version can never be published twice. If one is wrong, release a new version.
 6. **Verify from the registries, not from the local tree:**
    - crates.io and npm both report `X.Y.Z` for every package.
    - The `.wasm` in the npm tarballs, in `SHA256SUMS` and in a local build have the same SHA-256. The build is reproducible, and CI checks this.
