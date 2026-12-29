@@ -11,10 +11,12 @@ import { createHash, randomBytes } from "node:crypto";
 
 import {
   CasConflictError,
+  FlowHashMismatchError,
   KernelExecutionError,
   MowaBrowserHost,
   OutboxDispatcher,
   StaleSessionError,
+  UnsupportedFormatError,
   ValidationError,
   WasmKernelBridge,
   type ActorRef,
@@ -151,6 +153,11 @@ export interface McpHost {
   history(caseId: string): Promise<{ steps: StepSummary[]; effects: EffectSummary[] } | null>;
   exportBundle(caseIds: string[]): Promise<VerificationBundle>;
 }
+/** The host's own log. An unexpected error's text can carry internal details, so it stays here. */
+function log(what: string, err: unknown): void {
+  process.stderr.write(`mowa-mcp: ${what}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+}
+
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const MAX_PAYLOAD_BYTES = 16 * 1024;
 
@@ -250,7 +257,13 @@ export class AgentHost implements McpHost {
     if (err instanceof ValidationError) {
       return { ok: false, code: "BAD_REQUEST", message: err.message, current };
     }
-    return { ok: false, code: "HOST_ERROR", message: err instanceof Error ? err.message : String(err), current };
+    if (err instanceof UnsupportedFormatError || err instanceof FlowHashMismatchError) {
+      return { ok: false, code: "HOST_ERROR", message: err.message, current }; // found before anything is written
+    }
+    // Storage can fail after it has written, so this never says that nothing was recorded.
+    log("unexpected error", err);
+    const message = "The host failed, and it is not known whether the step was recorded. Do not send it again: read the case first.";
+    return { ok: false, code: "HOST_ERROR", message, current };
   }
 
   private checkPayload(payload: unknown): { value: Record<string, unknown> } | Refusal {
@@ -278,7 +291,7 @@ export class AgentHost implements McpHost {
         flowHash: this.flowHash,
         ctx: { asOf: event.timestamp, contextRefs: {} },
       });
-      return this.committed(commit, params.actor.type, params.meta);
+      return await this.committed(commit, params.actor.type, params.meta);
     } catch (err) {
       return this.refusal(err);
     }
@@ -333,7 +346,7 @@ export class AgentHost implements McpHost {
         // covers the state it was made on, so a signed step needs that state too.
         expectedResultHash: params.expect ?? (params.signer ? (session.lastResultHash ?? undefined) : undefined),
       });
-      return this.committed(commit, params.actor.type, params.meta);
+      return await this.committed(commit, params.actor.type, params.meta);
     } catch (err) {
       const raced = err instanceof StaleSessionError || err instanceof CasConflictError;
       return this.refusal(err, raced ? ((await this.getCase(params.caseId, params.actor.type)) ?? current) : current);
@@ -403,9 +416,37 @@ export class AgentHost implements McpHost {
     return { effectId, decision, actorId: signer.actorId, keyId: signer.keyId, signature, at: this.now() };
   }
 
-  private async committed(commit: Commit, actorType: string, meta?: StepMeta): Promise<Committed> {
-    if (meta && Object.keys(meta).length > 0) this.storage.saveStepMeta(commit.audit.transitionId, meta);
-    await this.settle();
+  /**
+   * The answer for a recorded step. The step stands whatever fails here, so a failure is never
+   * reported as a refusal of the step. The code stays HOST_ERROR: clients already know it as
+   * "the host failed, do not assume", where a new code would read as "nothing was recorded".
+   */
+  private async committed(commit: Commit, actorType: string, meta?: StepMeta): Promise<Committed | Refusal> {
+    const { newSession: session, audit } = commit;
+    try {
+      if (meta && Object.keys(meta).length > 0) this.storage.saveStepMeta(audit.transitionId, meta);
+    } catch (err) {
+      log(`case '${session.id}' step ${session.version} is recorded, but its trace was not saved`, err);
+    }
+    try {
+      await this.settle();
+    } catch (err) {
+      log(`case '${session.id}' step ${session.version} is recorded, but its effects did not settle yet`, err);
+    }
+    try {
+      return await this.answer(commit, actorType);
+    } catch (err) {
+      log(`case '${session.id}' step ${session.version} is recorded, but its answer failed`, err);
+      return {
+        ok: false,
+        code: "HOST_ERROR",
+        message: `Step ${session.version} (${audit.eventType}) of case '${session.id}' was recorded, but the host failed while preparing its answer. Do not send it again: read the case.`,
+        details: { recorded: true, caseId: session.id, version: session.version, resultHash: audit.resultHash },
+      };
+    }
+  }
+
+  private async answer(commit: Commit, actorType: string): Promise<Committed> {
     const session = commit.newSession;
     const records = new Map(this.storage.outboxForSession(session.id).map((r) => [r.outboxId, r]));
     return {
@@ -515,15 +556,29 @@ export class AgentHost implements McpHost {
   async confirmEffect(effectId: string, signer?: PersonSigner): Promise<EffectReceipt> {
     const signature = await this.signEffectDecision(effectId, "CONFIRM", signer);
     await this.host.confirmEffect(effectId);
-    this.storage.saveEffectSignature(signature);
-    const record = await this.storage.getOutbox(effectId);
-    return this.receipt(record as OutboxRecord);
+    this.keepSignature(signature, "confirmed");
+    try {
+      return await this.receipt((await this.storage.getOutbox(effectId)) as OutboxRecord);
+    } catch (err) {
+      log(`effect '${effectId}' is confirmed, but its receipt failed`, err);
+      throw new Error(`Effect '${effectId}' is confirmed, but the host could not read its receipt. Do not confirm it again: look at the case.`);
+    }
   }
 
   async rejectEffect(effectId: string, reason: string, signer?: PersonSigner): Promise<void> {
     const signature = await this.signEffectDecision(effectId, "REJECT", signer);
     await this.host.rejectEffect(effectId, reason);
-    this.storage.saveEffectSignature(signature);
+    this.keepSignature(signature, "rejected");
+  }
+
+  /** The decision already applied, so a failure to keep its signature must say so. */
+  private keepSignature(signature: EffectSignature, done: string): void {
+    try {
+      this.storage.saveEffectSignature(signature);
+    } catch (err) {
+      log(`effect '${signature.effectId}' is ${done}, but who decided was not saved`, err);
+      throw new Error(`Effect '${signature.effectId}' is ${done}, but the record of who decided could not be saved. Do not repeat the decision; tell the host's operator.`);
+    }
   }
 
   /**
@@ -559,7 +614,9 @@ export class AgentHost implements McpHost {
     try {
       newFlowHash = (await this.host.installFlow(params.newFlow)).flowHash;
     } catch (err) {
-      return { results: params.caseIds.map((caseId) => ({ caseId, ...this.refusal(err) })) };
+      const refused = this.refusal(err);
+      if (refused.code === "HOST_ERROR") refused.message = "The host failed while installing the new flow. No case was changed.";
+      return { results: params.caseIds.map((caseId) => ({ caseId, ...refused })) };
     }
     const mappingHash = mappingHashOf(params.mapping);
     const sessions = new Map<string, WorkflowSession>();
@@ -600,7 +657,8 @@ export class AgentHost implements McpHost {
         results.push({ caseId, ok: false, code: "UNKNOWN_CASE", message: `No case '${caseId}'.` });
         continue;
       }
-      const current = await this.view(session, params.actor.type);
+      // Without a view the migration still gets its own answer: cases before it may be recorded.
+      const current = await this.view(session, params.actor.type).catch(() => undefined);
       const event = this.makeEvent(caseId, "mowa.migrate", params.actor, {});
       const contextRefs: Record<string, string> = {};
       if (built && signedBatch) {
@@ -624,10 +682,14 @@ export class AgentHost implements McpHost {
           mapping: params.mapping,
           ctx: { asOf: event.timestamp, contextRefs },
           ...(signedBatch ? { migrationBatch: signedBatch } : {}),
+          // The approval, signed or not, is for the case as it was read above.
+          expectedResultHash: session.lastResultHash ?? undefined,
         });
         results.push({ caseId, ...(await this.committed(commit, params.actor.type)) });
       } catch (err) {
-        results.push({ caseId, ...this.refusal(err, current) });
+        const raced = err instanceof StaleSessionError || err instanceof CasConflictError;
+        const now = raced ? await this.getCase(caseId, params.actor.type).catch(() => null) : null;
+        results.push({ caseId, ...this.refusal(err, now ?? current) });
       }
     }
     return { results, ...(built ? { batch: { hash: built.hash, size: built.batch.size } } : {}) };

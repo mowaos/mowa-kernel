@@ -29,7 +29,7 @@ import { checkPerson, printable, resolveLauncherUid, serveIsolationProblems, UNA
 import { createPersonKey, MIN_PASSPHRASE, parsePersonKeyFile, trustLine, unlockPersonKey, type PersonSigner } from "./person-key.js";
 import { EXAMPLE_FLOW, runTry } from "./try.js";
 
-const VERSION = "0.15.2";
+const VERSION = "0.15.3";
 /** With MOWA_MCP_UNATTENDED=1, the passphrase of the person key (scripts only). */
 const PASSPHRASE_ENV = "MOWA_PERSON_KEY_PASSPHRASE";
 const USAGE = `mowa-mcp ${VERSION}: an MCP server that puts the MO·WA OS kernel in front of an AI agent.
@@ -694,7 +694,7 @@ async function main(): Promise<void> {
           print(printable(`${x.caseId}: migrated, ${x.step.from ?? "?"} → ${x.step.to} (step ${x.step.version})${signer && !r.batch ? `, signed by ${signer.actorId}` : ""}`));
         } else {
           refused += 1;
-          print(printable(`${x.caseId}: refused, ${x.code}: ${x.message}`));
+          print(printable(`${x.caseId}: ${x.code === "HOST_ERROR" ? "failed" : "refused"}, ${x.code}: ${x.message}`));
         }
       }
       if (refused) process.exitCode = 1;

@@ -408,12 +408,19 @@ describe("the browser host's migrateSession (since 0.15)", () => {
 
     const prev = (await host.getStorage().getSession("m4")).lastResultHash;
     const ev4 = { ...event("m4"), actor: alice };
+    // An approval for another state is refused under the lock, and nothing changes.
+    await assert.rejects(
+      host.migrateSession({ sessionId: "m4", event: ev4, newFlowHash: newHash, mapping, ctx: { asOf: 200_000, contextRefs: {} }, expectedResultHash: "0".repeat(64) }),
+      { name: "StaleSessionError", actualResultHash: prev }
+    );
+    assert.equal((await host.getStorage().getSession("m4")).lastResultHash, prev);
     await host.migrateSession({
       sessionId: "m4",
       event: ev4,
       newFlowHash: newHash,
       mapping,
       ctx: { asOf: 200_000, contextRefs: personApproval()({ sessionId: "m4", event: ev4, mappingHash, prevResultHash: prev }) },
+      expectedResultHash: prev,
     });
 
     const bundle = await host.exportVerificationBundle(["m1", "m2", "m3", "m4"]);

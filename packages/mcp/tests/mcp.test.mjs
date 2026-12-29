@@ -501,6 +501,103 @@ describe("storage", () => {
   });
 });
 
+describe("the host fails around a commit: the answer never hides a recorded step", () => {
+  const actor = { type: "AI", id: "ai:t" };
+  let AgentHost, McpServer, DatabaseSync, kernel, flow, factsPath, logged, write;
+  before(async () => {
+    ({ DatabaseSync } = await import("node:sqlite"));
+    ({ AgentHost, McpServer } = await import("../dist/index.js"));
+    kernel = await (await import("@mowaos/kernel")).loadKernel();
+    flow = JSON.parse(readFileSync(flowPath, "utf8"));
+    factsPath = join(mkdtempSync(join(tmpdir(), "mowa-mcp-")), "facts.json");
+    writeFileSync(factsPath, JSON.stringify({ "policy:allowlist": "PASS", "policy:budget": "PASS" }));
+    write = process.stderr.write;
+    process.stderr.write = (text) => ((logged += text), true);
+  });
+  after(() => {
+    process.stderr.write = write;
+  });
+  const open = () => ((logged = ""), AgentHost.open({ db: new DatabaseSync(":memory:"), kernel, flow, factsPath }));
+  const locked = () => {
+    throw new Error("database is locked at /secret/case.db");
+  };
+  /** Breaks one storage method as soon as a commit has been written. */
+  const breakAfterCommit = (host, method) => {
+    const commit = host.storage.atomicCommit.bind(host.storage);
+    host.storage.atomicCommit = async (...args) => {
+      await commit(...args);
+      host.storage[method] = locked;
+    };
+    return () => {
+      delete host.storage.atomicCommit;
+      delete host.storage[method];
+    };
+  };
+  const tool = async (host, name, args) => {
+    const r = await new McpServer(host).handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { ...META, traceparent: TRACE } } });
+    assert.equal(r.error, undefined, JSON.stringify(r.error));
+    return r.result;
+  };
+  const recorded = (r, caseId, version) => {
+    assert.equal(r.isError, true);
+    assert.equal(r.structuredContent.code, "HOST_ERROR");
+    assert.match(r.content[0].text, /was recorded.*Do not send it again/);
+    assert.doesNotMatch(JSON.stringify(r), /othing was recorded|secret|locked/);
+    assert.match(logged, /database is locked/);
+    const { details } = r.structuredContent;
+    assert.deepEqual([details.recorded, details.caseId, details.version], [true, caseId ?? details.caseId, version]);
+    return details;
+  };
+
+  it("propose and start say that the step was recorded, with the case id", async () => {
+    const host = await open();
+    let repair = breakAfterCommit(host, "outboxForSession");
+    const started = recorded(await tool(host, "mowa_start_case", {}), undefined, 0);
+    repair();
+    const { expect } = await host.getCase(started.caseId, "AI");
+    assert.equal(expect, started.resultHash);
+
+    repair = breakAfterCommit(host, "outboxForSession");
+    const proposed = recorded(await tool(host, "mowa_propose", { caseId: started.caseId, event: "PROPOSE_TOOL_CALL", expect }), started.caseId, 1);
+    repair();
+    const { steps } = await host.history(started.caseId);
+    assert.deepEqual(steps.map((s) => s.event), ["CASE_STARTED", "PROPOSE_TOOL_CALL"]);
+    assert.equal(steps[1].resultHash, proposed.resultHash);
+  });
+
+  it("a trace or an effect that cannot be saved does not turn a recorded step into an error", async () => {
+    for (const method of ["saveStepMeta", "getPendingOutbox"]) {
+      const host = await open();
+      breakAfterCommit(host, method);
+      const r = await tool(host, "mowa_start_case", {});
+      assert.equal(r.structuredContent.ok, true, method);
+      assert.match(logged, /is recorded, but/);
+    }
+  });
+
+  it("a commit that fails with an unknown outcome is not reported as 'nothing was recorded'", async () => {
+    const host = await open();
+    host.storage.atomicCommit = async () => locked();
+    const r = await tool(host, "mowa_start_case", {});
+    assert.equal(r.structuredContent.code, "HOST_ERROR");
+    assert.match(r.structuredContent.message, /not known whether the step was recorded/);
+    assert.doesNotMatch(JSON.stringify(r), /secret|locked/);
+  });
+
+  it("a confirm or reject that applied says so when its signature or receipt fails", async () => {
+    for (const [call, method, status] of [["confirmEffect", "saveEffectSignature", "DISPATCHED"], ["confirmEffect", "getAudit", "DISPATCHED"], ["rejectEffect", "saveEffectSignature", "REJECTED"]]) {
+      const host = await open();
+      const { caseId } = (await host.startCase({ actor })).case;
+      await host.propose({ caseId, event: "PROPOSE_TOOL_CALL", actor });
+      const { step } = await host.propose({ caseId, event: "APPROVE_CALL", actor: { type: "HUMAN", id: "person:p" } });
+      const { effectId } = step.effects[0];
+      host.storage[method] = locked;
+      await assert.rejects(call === "confirmEffect" ? host.confirmEffect(effectId) : host.rejectEffect(effectId, "no"), (err) => /is (confirmed|rejected), but/.test(err.message) && !/secret/.test(err.message));
+      assert.equal((await host.storage.getOutbox(effectId)).status, status, `${call} with ${method} failing`);
+    }
+  });
+});
+
 describe("first run: try, verify, serve --example", () => {
   const exec = (script, args) => {
     try {

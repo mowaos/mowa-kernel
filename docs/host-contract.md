@@ -114,8 +114,14 @@ A host SHOULD also serialise work per session (the browser host uses a Web Lock 
 session's last `resultHash`), the host MUST compare it under that same serialisation, with
 the snapshot the step is decided on. A comparison made earlier leaves a gap in which another
 step can be recorded, and a move that returns to its own state is then taken twice. The
-browser host does this for `advanceSession`'s `expectedResultHash` (`StaleSessionError`).
-A person's signature names the state it was made on, so a signed step needs the same check.
+browser host does this for the `expectedResultHash` of `advanceSession` and `migrateSession`
+(`StaleSessionError`). A person's signature, or a migration batch, names the state it was made
+on, so a signed step and every migration need the same check.
+
+**Failures after a commit.** A recorded step stands, whatever fails afterwards. A host MUST
+NOT report such a failure as a refusal, or say that nothing was recorded. It says that the step
+was recorded, or, if it cannot know, that the outcome is unknown and the case must be read
+before anything is sent again.
 
 ## 4. Duplicate requests
 
