@@ -694,7 +694,7 @@ async function main(): Promise<void> {
           print(printable(`${x.caseId}: migrated, ${x.step.from ?? "?"} → ${x.step.to} (step ${x.step.version})${signer && !r.batch ? `, signed by ${signer.actorId}` : ""}`));
         } else {
           refused += 1;
-          print(printable(`${x.caseId}: refused, ${x.code}: ${x.message}`));
+          print(printable(`${x.caseId}: ${x.code === "HOST_ERROR" ? "failed" : "refused"}, ${x.code}: ${x.message}`));
         }
       }
       if (refused) process.exitCode = 1;

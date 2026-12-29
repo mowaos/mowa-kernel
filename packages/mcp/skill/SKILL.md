@@ -85,7 +85,8 @@ A refusal records nothing. Each one comes back with the case as it is now.
 | `SESSION_TERMINAL` | The case has ended. | Start a new case if the user wants to continue. |
 | `NO_FLOW` | The server has no flow for new cases. | Tell the user the operator must configure one. |
 | `UNKNOWN_CASE`, `BAD_REQUEST` | The case id, event name or payload is bad. | Fix your call. |
-| `HOST_ERROR`, or any other code | The host or the kernel failed. | Report the code and its message, and stop. |
+| `HOST_ERROR` | The host failed. The step may be recorded all the same; the message says so if the host knows. | Do not send it again. Read the case, report what you found, and stop. |
+| Any other code | The host or the kernel failed. | Report the code and its message, and stop. |
 
 ## Never do these
 

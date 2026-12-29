@@ -212,6 +212,9 @@ These are the host contract's rules for AI agents
   refused as `STALE`, and the current case is returned. This also makes retries safe:
   a retried proposal that already went through comes back `STALE` rather than recorded
   twice.
+- **`HOST_ERROR` is not a refusal.** The host failed, perhaps after recording the step. If
+  it knows the step was recorded, `details` has `recorded: true`, the `caseId`, `version` and
+  `resultHash`. Read the case before sending anything again. The cause is in the host's log.
 
 ## Protocol
 

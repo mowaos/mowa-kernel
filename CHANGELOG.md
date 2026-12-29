@@ -4,6 +4,27 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
+## Unreleased
+
+Fixes within record format `mowa.record/1-draft.3`: no hash, record format, flow or kernel
+decision changes, and the kernel code is unchanged.
+
+### Fixed
+
+- `mowa-mcp migrate` records a migration only on the state it was approved for. A step taken
+  after the cases were read used to go unnoticed: the migration was recorded, and with a
+  signature or a batch the record then failed verification for good. Such a case is now refused
+  as `STALE`; the others go on. `migrateSession` takes an `expectedResultHash` for this, compared
+  under the session lock.
+- `@mowaos/mcp`: when the host fails after recording a step, the answer says that the step was
+  recorded and must not be sent again, with the case id, version and result hash in `details`.
+  Before, the agent got a bare protocol error. If the outcome is not known, the answer says
+  that. The code is still `HOST_ERROR`, and the cause goes to the host's log, not to the agent.
+- A storage failure while effects are dispatched in the background, after a step, no longer ends
+  the host process. The effects stay pending and the next pass tries them again.
+- A confirm or reject that was applied says so when saving its signature or reading its
+  receipt fails.
+
 ## 0.15.2 (2026-12-29)
 
 A packaging fix within record format `mowa.record/1-draft.3`: no hash, record format, flow or

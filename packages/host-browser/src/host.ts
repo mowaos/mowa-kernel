@@ -202,6 +202,14 @@ export class MowaBrowserHost {
   }
 
   /**
+   * A pass that nobody waits for. If storage fails, the step stands and its effects stay PENDING
+   * for the next pass. Left unhandled, the error would end a Node process that serves others.
+   */
+  private dispatchInBackground(): void {
+    this.outbox.dispatchPending().catch((err: unknown) => console.error("mowa: dispatching effects failed; the next pass tries again:", err));
+  }
+
+  /**
    * Start a new workflow session.
    */
   async startSession(params: {
@@ -252,7 +260,7 @@ export class MowaBrowserHost {
       return commit;
     }).finally(() => {
       // 5. Asynchronously trigger outbox outside the lock
-      void this.outbox.dispatchPending();
+      this.dispatchInBackground();
     });
   }
 
@@ -328,7 +336,7 @@ export class MowaBrowserHost {
       return commit;
     }).finally(() => {
       // 6. Asynchronously trigger outbox outside the lock
-      void this.outbox.dispatchPending();
+      this.dispatchInBackground();
     });
   }
 
@@ -340,6 +348,10 @@ export class MowaBrowserHost {
    * step, so exported bundles carry it. The host does not check the approval; verifiers do.
    * The new flow must be installed. Runs on the host's main kernel, which also takes sessions
    * of the format before its own.
+   *
+   * `expectedResultHash` is the `lastResultHash` the approval was given on, compared under the
+   * session lock as in `advanceSession` (`StaleSessionError`). Always pass it: an approval covers
+   * that state, and a migration recorded on another one can never verify.
    */
   async migrateSession(params: {
     sessionId: string;
@@ -348,6 +360,7 @@ export class MowaBrowserHost {
     mapping: Record<string, unknown>;
     ctx: unknown;
     migrationBatch?: SignedMigrationBatch;
+    expectedResultHash?: string;
   }): Promise<Commit> {
     const event = validateCanonicalEvent(params.event);
     const ctx = validateDecisionContext(params.ctx);
@@ -374,6 +387,11 @@ export class MowaBrowserHost {
           throw new IdempotencyConflictError(dedupKey, existing.intentHash, intentHash);
         }
         return existing.commit;
+      }
+
+      const actual = session.lastResultHash ?? null;
+      if (params.expectedResultHash !== undefined && params.expectedResultHash !== actual) {
+        throw new StaleSessionError(params.sessionId, params.expectedResultHash, actual);
       }
 
       const run = async () =>

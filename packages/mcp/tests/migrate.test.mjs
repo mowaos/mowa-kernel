@@ -155,6 +155,47 @@ describe("mowa-mcp migrate", () => {
     assert.match(r.stderr, /MIGRATIONS FAIL \(required\)/);
   });
 
+  it("a case that changed after the approval is STALE, in one process or two; the others in the batch go on", async () => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { loadKernel } = await import("@mowaos/kernel");
+    const { AgentHost, unlockPersonKey, parsePersonKeyFile } = await import("../dist/index.js");
+    const kernel = await loadKernel();
+    const signer = unlockPersonKey(parsePersonKeyFile(readFileSync(aliceKey, "utf8")), PASS_A);
+    const agent = { type: "AI", id: "ai:t" };
+    const operator = { type: "HUMAN", id: signer.actorId };
+    for (const how of [{ signer }, { signer, batch: true }, {}]) {
+      for (const processes of [1, 2]) {
+        const file = join(mkdtempSync(join(tmpdir(), "mowa-mcp-migrate-")), "race.db");
+        const host = await AgentHost.open({ db: new DatabaseSync(file), kernel, flow: oldFlow, factsPath: facts });
+        const other = processes === 1 ? host : await AgentHost.open({ db: new DatabaseSync(file), kernel, factsPath: facts });
+        const changed = (await host.startCase({ actor: agent })).case.caseId;
+        const quiet = (await host.startCase({ actor: agent })).case.caseId;
+        // The agent acts right after migrate has read the cases, before it approves this one.
+        const view = host.view.bind(host);
+        host.view = async (...args) => {
+          host.view = view;
+          assert.equal((await other.propose({ caseId: changed, event: "PROPOSE_TOOL_CALL", actor: agent })).ok, true);
+          return view(...args);
+        };
+        const { results } = await host.migrate({ caseIds: [changed, quiet], newFlow, mapping, actor: operator, ...how });
+        assert.deepEqual(results.map((r) => (r.ok ? "OK" : r.code)), ["STALE", "OK"]);
+        assert.equal(results[0].current.state, "proposed", "the refusal shows the case as it is now");
+        const steps = async (id) => (await host.history(id)).steps.map((s) => s.event);
+        assert.deepEqual(await steps(changed), ["CASE_STARTED", "PROPOSE_TOOL_CALL"]);
+        assert.deepEqual(await steps(quiet), ["CASE_STARTED", "mowa.migrate"]);
+        // Read again and approved again, it goes through.
+        assert.equal((await host.migrate({ caseIds: [changed], newFlow, mapping, actor: operator, ...how })).results[0].ok, true);
+        if (how.signer) {
+          const { verifyBundle, personKey, operatorKey } = await import("@mowaos/verify");
+          const raw = JSON.parse(readFileSync(aliceKey, "utf8")).publicKey;
+          const keys = { people: [await personKey(signer.actorId, raw)], operators: [await operatorKey(signer.actorId, raw)] };
+          const report = await verifyBundle(await host.exportBundle([changed, quiet]), { ...keys, requireMigrationApproval: true });
+          assert.deepEqual(report.errors, []);
+        }
+      }
+    }
+  });
+
   it("the preview of the same move is a dry run of the kernel's migrate", () => {
     const fresh = join(dir, "fresh.db");
     const server = startServer(["--flow", flowPath, "--facts", facts, "--db", fresh]);
