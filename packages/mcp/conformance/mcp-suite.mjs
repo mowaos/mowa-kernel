@@ -142,6 +142,17 @@ export function mcpSuite(name, options) {
         assert.equal(r.structuredContent.current.state, "blocked");
       });
 
+      it("of two proposals sent at once with the same 'expect', one is recorded and the other is STALE", async () => {
+        await setFacts({ "policy:allowlist": "PASS", "policy:budget": "PASS" });
+        const { caseId: id, expect } = (await call("mowa_start_case")).structuredContent.case;
+        const propose = (n) => call("mowa_propose", { caseId: id, event: "PROPOSE_TOOL_CALL", payload: { n }, expect });
+        const results = (await Promise.all([propose(1), propose(2)])).map((r) => r.structuredContent);
+        assert.deepEqual(results.map((r) => r.ok).sort(), [false, true]);
+        const refused = results.find((r) => !r.ok);
+        assert.equal(refused.code, "STALE");
+        assert.equal(refused.current.version, 1, "the case as it is now, not as it was");
+      });
+
       it("a person acts outside MCP; the agent sees it and carries on", async () => {
         await setFacts({ "policy:allowlist": "PASS", "policy:budget": "PASS" });
         await personAct(caseId, "DISMISS");

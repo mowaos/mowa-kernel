@@ -110,6 +110,13 @@ commit. It MAY read the session again and call the kernel again with the new ver
 A host SHOULD also serialise work per session (the browser host uses a Web Lock named
 `session:<id>`; a server can use a database advisory lock), so conflicts are rare.
 
+**The caller's view.** When a caller names the state it acted on (its `expect`, the
+session's last `resultHash`), the host MUST compare it under that same serialisation, with
+the snapshot the step is decided on. A comparison made earlier leaves a gap in which another
+step can be recorded, and a move that returns to its own state is then taken twice. The
+browser host does this for `advanceSession`'s `expectedResultHash` (`StaleSessionError`).
+A person's signature names the state it was made on, so a signed step needs the same check.
+
 ## 4. Duplicate requests
 
 Before calling `start` or `advance`, the host computes `dedupKey` and `intentHash` with
@@ -403,7 +410,8 @@ on a stale session version, serialised concurrent calls, duplicate requests and 
 reuse, guard fallback, outbox states and confirmation, unhandled effect kinds, flow
 handle reloading, step records, replaying an exported bundle to identical commits,
 importing and exporting anchors, compare-and-set status changes (a confirm and a reject
-at once: exactly one applies), and refusing a flow changed in storage. It runs on every storage adapter in this repository: `MemoryStorage`
+at once: exactly one applies), refusing a flow changed in storage, and recording only one
+of two concurrent steps decided on the same result hash. It runs on every storage adapter in this repository: `MemoryStorage`
 (`host-browser`) and `SqliteStorage` (`@mowaos/mcp`, which also tests rollback of a
 commit that fails part-way and reopening a database). `IndexedDbStorage` is tested in
 headless Chrome by the playground's self-test, including the upgrade of a version 3

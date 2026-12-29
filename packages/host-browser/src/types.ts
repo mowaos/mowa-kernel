@@ -328,6 +328,21 @@ export class AnchorImportError extends Error {
   }
 }
 
+/**
+ * The session's latest `resultHash` is not the one the caller decided on
+ * (`advanceSession`'s `expectedResultHash`). Nothing was written.
+ */
+export class StaleSessionError extends Error {
+  constructor(
+    public readonly sessionId: string,
+    public readonly expectedResultHash: string,
+    public readonly actualResultHash: string | null
+  ) {
+    super(`Session '${sessionId}' changed: expected result hash '${expectedResultHash}', found '${actualResultHash ?? "none"}'. Nothing was changed.`);
+    this.name = "StaleSessionError";
+  }
+}
+
 export class IdempotencyConflictError extends Error {
   constructor(
     public readonly dedupKey: string,

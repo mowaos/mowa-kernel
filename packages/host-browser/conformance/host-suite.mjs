@@ -108,6 +108,7 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
     UnsupportedFormatError,
     KernelExecutionError,
     ValidationError,
+    StaleSessionError,
   } = lib;
 
   describe(`host conformance: ${name}`, () => {
@@ -1225,6 +1226,43 @@ export function hostSuite(name, { lib, wasmPkg, makeStorage, clearSteps, tamperF
         strict.advanceSession({ sessionId: "S_SYS_5", event: event(system, 6, "SUBMIT_DOCS"), facts: { facts: {} }, ctx: { asOf: 2, contextRefs: { "mowa.policy": h } } }),
         (e) => e instanceof ValidationError && e.path === "context.contextRefs.mowa.trigger"
       );
+    });
+
+    it("24. of two concurrent steps decided on the same result hash, exactly one is recorded", async () => {
+      const storage = await makeStorage();
+      const host = new MowaBrowserHost(kernel, { ...OTHER_RULES, storage });
+      // NOTE returns to the same state, so the kernel alone would accept both.
+      const { flowHash } = await host.installFlow({
+        id: "NOTES",
+        version: "1.0.0",
+        status: "ACTIVE",
+        startNode: "OPEN",
+        startActors: ["OPERATOR"],
+        effectiveFrom: 0,
+        nodes: {
+          OPEN: { id: "OPEN", type: "t", tier: "T1", transitions: { NOTE: { to: "OPEN", allowedActors: ["OPERATOR"] }, CLOSE: { to: "CLOSED", allowedActors: ["OPERATOR"] } } },
+          CLOSED: { id: "CLOSED", type: "t", tier: "T1", terminal: true },
+        },
+      });
+      const event = (n, type = "NOTE") => ({ id: `N${n}`, type, source: "t", caseId: "C_NOTES", timestamp: n, idempotencyKey: `note-${n}`, actor: { type: "OPERATOR", id: "op" }, payload: { n } });
+      const started = await host.startSession({ sessionId: "S_NOTES", event: event(1, "INITIALIZE"), flowHash, ctx: { asOf: 1, contextRefs: {} } });
+      const expectedResultHash = started.newSession.lastResultHash;
+      const note = (n, expected) => host.advanceSession({ sessionId: "S_NOTES", event: event(n), facts: { facts: {} }, ctx: { asOf: 5, contextRefs: {} }, ...(expected ? { expectedResultHash: expected } : {}) });
+
+      const results = await Promise.allSettled([note(2, expectedResultHash), note(3, expectedResultHash)]);
+      assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+      const refused = results.find((r) => r.status === "rejected").reason;
+      assert.ok(refused instanceof StaleSessionError, String(refused));
+      const after = await storage.getSession("S_NOTES");
+      assert.equal(after.version, 1, "one step, not two");
+      assert.equal(refused.actualResultHash, after.lastResultHash);
+
+      // A repeat of the recorded request is a duplicate, not a stale step.
+      const recorded = results[0].status === "fulfilled" ? 2 : 3;
+      assert.equal((await note(recorded, expectedResultHash)).newSession.version, 1);
+      // Without an expected hash, or with the current one, steps go through as before.
+      assert.equal((await note(4)).newSession.version, 2);
+      assert.equal((await note(5, (await storage.getSession("S_NOTES")).lastResultHash)).newSession.version, 3);
     });
   });
 }
