@@ -4,7 +4,7 @@ All notable changes are listed here, newest first. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version may change
 the JSON contract or a hash formula, and the entry will say so.
 
-## 0.15.3 (unreleased)
+## 0.15.3 (2026-12-29)
 
 Fixes within record format `mowa.record/1-draft.3`: no hash, record format, flow or kernel
 decision changes, and the kernel code is unchanged. Bundles recorded by 0.15.0 to 0.15.2
